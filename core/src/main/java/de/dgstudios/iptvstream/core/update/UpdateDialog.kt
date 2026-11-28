@@ -1,5 +1,12 @@
 package de.dgstudios.iptvstream.core.update
 
+import de.dgstudios.iptvstream.core.ui.ui
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -34,9 +41,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-private val Card = Color(0xFF121A24)
-private val Accent = Color(0xFF3D7EFF)
-private val Muted = Color(0xFFB7C0CC)
+private val Card: Color @Composable get() = Color(0xFF121A24).ui
+private val Accent: Color @Composable get() = Color(0xFF3D7EFF).ui
+private val Muted: Color @Composable get() = Color(0xFFB7C0CC).ui
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

@@ -2,6 +2,7 @@
 
 package de.dgstudios.iptvstream.tv
 
+import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
 
 
@@ -1010,7 +1011,7 @@ private fun ChannelRow(
         }
         if (isFav) {
             Spacer(Modifier.width(10.dp))
-            Text("★", color = Color(0xFFFFC857), fontSize = 22.sp, modifier = Modifier.popIn())
+            Text("★", color = Color(0xFFFFC857).ui, fontSize = 22.sp, modifier = Modifier.popIn())
         }
     }
 }

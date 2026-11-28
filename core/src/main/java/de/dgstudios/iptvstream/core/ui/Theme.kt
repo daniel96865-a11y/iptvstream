@@ -69,6 +69,8 @@ data class AppStyle(
     val accentEnd: Color = accent,
     /** Zweiter Farbfleck im Hintergrund. */
     val glow2: Color = accent,
+    /** Schwarz-Weiß: nur Schwarz, Weiß und Grau; reiner schwarzer Hintergrund ohne Farbflecken. */
+    val mono: Boolean = false,
 ) {
     val gradient: Boolean get() = accentEnd != accent
     /** Verlauf für Flächen mit weißer Schrift (Chips, Leisten-Kapsel): dunkleres Cyan für Kontrast. */
@@ -97,6 +99,11 @@ fun AppTheme(settings: AppSettings, isTv: Boolean, content: @Composable () -> Un
         "system" -> isSystemInDarkTheme()
         else -> true
     }
+    val (style, scheme) = if (settings.mono) monoTheme(isTv, settings) else colorTheme(settings, isTv, dark)
+    ThemeContent(style, scheme, content)
+}
+
+private fun colorTheme(settings: AppSettings, isTv: Boolean, dark: Boolean): Pair<AppStyle, androidx.compose.material3.ColorScheme> {
     val preset = Palette.colorThemes[settings.colorTheme]
     val accentIndex = preset?.accent ?: settings.accent.coerceIn(0, Palette.accents.lastIndex)
     val bgIndex = preset?.background ?: settings.background.coerceIn(0, Palette.darkBackgrounds.lastIndex)
@@ -124,10 +131,117 @@ fun AppTheme(settings: AppSettings, isTv: Boolean, content: @Composable () -> Un
             surfaceVariant = bg[2], onSurfaceVariant = Color(0xB30D1220),
         )
     }
-    CompositionLocalProvider(LocalAppStyle provides style) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    return style to scheme
+}
+
+/**
+ * Gemeinsamer Rahmen für normal und Schwarz-Weiß: gleicher Aufbau, damit beim Umschalten der Inhalt
+ * (Navigation, Listenposition) erhalten bleibt und nur die Farben wechseln.
+ */
+@Composable
+private fun ThemeContent(style: AppStyle, scheme: androidx.compose.material3.ColorScheme, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalAppStyle provides style, LocalMono provides style.mono) {
+        MaterialTheme(colorScheme = scheme) {
+            if (style.mono) MonoSystemBars()
+            content()
+        }
     }
 }
+
+/** Schwarz-Weiß: Akzent ist ein mittleres Grau (weiße Schrift darauf und Grau auf Schwarz bleiben lesbar). */
+object Mono {
+    val accent = Color(0xFF7A7A7A)
+    val light = Color(0xFFD6D6D6)
+    val mid = Color(0xFF9E9E9E)
+    val dark = Color(0xFF2A2A2A)
+    val darker = Color(0xFF141414)
+}
+
+private fun monoTheme(isTv: Boolean, settings: AppSettings): Pair<AppStyle, androidx.compose.material3.ColorScheme> {
+    val black = Color.Black
+    val style = AppStyle(
+        Mono.accent, listOf(black, black, black), settings.glass.coerceIn(1, 3), settings.animations,
+        dark = true, isTv = isTv, mono = true,
+    )
+    // Alle Rollen ausdrücklich grau: Material3 setzt sonst für nicht genannte Rollen lila/rosa Standardtöne
+    // (Schalter, Chips, Dialoge, Fehler).
+    val scheme = darkColorScheme(
+        primary = Mono.accent, onPrimary = Color.White,
+        primaryContainer = Mono.dark, onPrimaryContainer = Color.White,
+        inversePrimary = Mono.dark,
+        secondary = Mono.mid, onSecondary = black,
+        secondaryContainer = Mono.dark, onSecondaryContainer = Color.White,
+        tertiary = Mono.mid, onTertiary = black,
+        tertiaryContainer = Mono.dark, onTertiaryContainer = Color.White,
+        background = black, onBackground = Color.White,
+        surface = black, onSurface = Color.White,
+        surfaceVariant = Mono.dark, onSurfaceVariant = Color(0xB3FFFFFF),
+        surfaceTint = Color.White,
+        inverseSurface = Mono.light, inverseOnSurface = black,
+        error = Mono.light, onError = black,
+        errorContainer = Mono.dark, onErrorContainer = Color.White,
+        outline = Mono.mid, outlineVariant = Mono.dark,
+        scrim = black,
+        surfaceBright = Mono.dark, surfaceDim = black,
+        surfaceContainer = Mono.darker, surfaceContainerHigh = Color(0xFF1E1E1E),
+        surfaceContainerHighest = Mono.dark, surfaceContainerLow = Color(0xFF0E0E0E),
+        surfaceContainerLowest = black,
+    )
+    return style to scheme
+}
+
+/**
+ * Schwarz-Weiß: Status- und Navigationsleiste schwarz mit hellen Symbolen, ohne helle System-Abdunklung
+ * (enableEdgeToEdge folgt sonst dem hellen Systemmodus). Beim Abschalten wieder wie vorher.
+ */
+@Composable
+private fun MonoSystemBars() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        var ctx = view.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
+        val window = (ctx as? android.app.Activity)?.window
+        if (window == null || view.isInEditMode) return@DisposableEffect onDispose {}
+        val ctl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        val lightStatus = ctl.isAppearanceLightStatusBars
+        val lightNav = ctl.isAppearanceLightNavigationBars
+        @Suppress("DEPRECATION") val navColor = window.navigationBarColor
+        @Suppress("DEPRECATION") val statusColor = window.statusBarColor
+        val contrast = if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced else false
+        ctl.isAppearanceLightStatusBars = false
+        ctl.isAppearanceLightNavigationBars = false
+        @Suppress("DEPRECATION") run {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.BLACK
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        onDispose {
+            ctl.isAppearanceLightStatusBars = lightStatus
+            ctl.isAppearanceLightNavigationBars = lightNav
+            @Suppress("DEPRECATION") run {
+                window.statusBarColor = statusColor
+                window.navigationBarColor = navColor
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = contrast
+        }
+    }
+}
+
+/** Schwarz-Weiß aktiv? Auch außerhalb von [AppTheme] lesbar (dann false). */
+val LocalMono = staticCompositionLocalOf { false }
+
+/** Grauton gleicher Helligkeit (Rec. 601), Deckkraft bleibt. */
+fun Color.toGrey(): Color {
+    val l = (0.299f * red + 0.587f * green + 0.114f * blue).coerceIn(0f, 1f)
+    return Color(l, l, l, alpha)
+}
+
+/**
+ * Feste UI-Farbe (Fehlerrot, Favoriten-Gelb, Paneele …): bei Schwarz-Weiß als Grauton, sonst unverändert.
+ * Nur für Oberflächenfarben; Bilder (Senderlogos, Poster) werden nie umgefärbt.
+ */
+val Color.ui: Color
+    @Composable @androidx.compose.runtime.ReadOnlyComposable get() = if (LocalMono.current) toGrey() else this
 
 /** Vollflächiger Hintergrund mit Verlauf und weichen Farbflecken. */
 @Composable
@@ -138,6 +252,7 @@ fun AppBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit
             .fillMaxSize()
             .background(Brush.verticalGradient(style.backgroundColors))
             .drawBehind {
+                if (style.mono) return@drawBehind
                 val a = if (style.dark) 0.22f else 0.16f
                 drawCircle(
                     brush = Brush.radialGradient(

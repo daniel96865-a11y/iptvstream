@@ -3,7 +3,9 @@ package de.dgstudios.iptvstream.core.player
 import android.app.ActivityManager
 import android.content.Context
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Handler
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -15,6 +17,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.HttpDataSource
@@ -35,7 +38,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
@@ -86,6 +88,8 @@ data class PlayerState(
     val signalAudio: String? = null,
     val resize: String = "fit",
     val ended: Boolean = false,
+    /** Puffer-Diagnose (Einstellung), eine Zeile; null wenn aus. */
+    val bufferDiag: String? = null,
 )
 
 /**
@@ -198,12 +202,77 @@ class PlayerController(
     private val diag = PlayDiagnostics()
     private val stall = StallDetector()
     private val frames: StallDetector by lazy { StallDetector(frozenFramesMs) }
-    private var bufferingSince = 0L
+    private val bufferingWatchdog = BufferProgressWatchdog()
     @Volatile private var seamlessLive = false
     /** Live-Rand: Player-Thread liest das für den Startvorlauf ([LiveAwareLoadControl]). */
     @Volatile private var liveMode = false
     /** Der Anbieter hat die Verbindung beendet; der Rest des Puffers läuft noch. */
     @Volatile private var eofPending = false
+    private val connections: StreamConnections
+    /** Zuletzt hat der Anbieter ein Verbindungslimit gemeldet (elapsedRealtime, 0 = nie). */
+    @Volatile private var limitedAt = 0L
+    /** Live-TS: Vorlauf nach dem Start durch leicht langsameres Tempo aufbauen ([LiveCushion]). */
+    private val cushion: LiveCushion
+    private val cushionOn = settings.liveSlow
+    private var appliedSpeed = 1f
+    private var lastPlaybackState = Player.STATE_IDLE
+    /** Puffer-Diagnose einblenden (Einstellung). */
+    private val bufferDiagOn = settings.bufferDiag
+    private val flow = FlowMeter()
+    private val bytesLoaded = java.util.concurrent.atomic.AtomicLong()
+    /**
+     * Pufferstand, den der Player-Thread regelmäßig schreibt.
+     * Die Lade-Schicht (Drossel, Neuöffnen) darf [player] nicht anfassen:
+     * [player.totalBufferedDuration] wirft sonst IllegalStateException (falscher Thread)
+     * und der Start bricht mit 0 KB / ERROR_CODE_IO_UNSPECIFIED ab.
+     */
+    private val bufferedMs = java.util.concurrent.atomic.AtomicLong()
+    private var rateBytes = 0L
+    private var rateAt = 0L
+    private var networkKbps: Int? = null
+    private var reconnectsThisChannel = 0
+    /** Live-TS: bei Daten-Stillstand sauber neu aufbauen (Einstellung). */
+    private val stallReconnectOn = settings.stallReconnect
+    private var stallReconnectLive = false
+    private val stallGuard = SupplyStallGuard()
+    /** Gesetzt direkt vor dem absichtlichen Abbruch; [ReconnectingDataSource] meldet dann ein Ende. */
+    private val stallKick = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Der letzte Abbruch kam von uns (Stillstand), nicht vom Anbieter. Nur für die Diagnose. */
+    @Volatile private var lastEndWasKick = false
+    /** Live-TS: dasselbe MediaItem, das bei einem Ende als nächstes Stück angeschlossen wird. */
+    private var liveMediaItem: MediaItem? = null
+    /** Letzte PTS der alten Verbindung, damit die neue den Vorlauf überspringt. */
+    private val liveJoin = LiveTsJoin()
+    /** PTS-Filter nur bei Live-TS; sonst würde er HLS/MP4/MKV als 188-Byte-Pakete zerlegen. */
+    @Volatile private var liveTsFilter = false
+    private var chainCount = 0
+    private var chainJob: Job? = null
+    /** Der Anbieter hat eine angeschlossene Verbindung abgelehnt (406 …): für diesen Sender wie in 1.0.77 weiter. */
+    @Volatile private var chainBlocked = false
+    private var emptyChains = 0
+    private var lastByteCount = -1L
+    private var lastByteAt = 0L
+    /** Bis hierhin (elapsedRealtime) darf der Bild-steht-Wächter nicht den Decoder wechseln. */
+    private var freezeGraceUntil = 0L
+    private var decoderSwitchesThisChannel = 0
+    /** Grund des letzten Decoder-Wechsels (oder warum keiner), für die Puffer-Diagnose. */
+    private var decoderNote: String? = null
+    private val seamlessCount = java.util.concurrent.atomic.AtomicInteger()
+    /** Grund der letzten Neuverbindung, für die Puffer-Diagnose. */
+    @Volatile private var lastFix: String? = null
+    /** Letzter erkannter Ruckler-Grund, für die Puffer-Diagnose („Ruckler: …“). */
+    @Volatile private var hitchReason: String? = null
+    private var hitchUntil = 0L
+    private var videoDecoderInits = 0
+    private var readyOnce = false
+    private val byteCounter = object : androidx.media3.datasource.TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+        override fun onTransferStart(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+        override fun onBytesTransferred(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            if (isNetwork) bytesLoaded.addAndGet(bytesTransferred.toLong())
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+    }
     private var reconnectAttempts = 0
     /** Wie oft der Player hinter das Live-Fenster gefallen ist, seit er zuletzt stabil lief. */
     private var behindLiveWindowCount = 0
@@ -245,25 +314,50 @@ class PlayerController(
 
         // Pro Sender kann eine eigene Kennung/Referer gelten (iptv-org-Listen). Die Fabrik wird je
         // Verbindung neu gebaut und liest die Werte des gerade laufenden Senders.
+        // Gleicher Client wie bisher (15 s Lese-Zeitlimit), nur einmal gebaut und über [connections]:
+        // so lassen sich hängende alte Verbindungen bei einer Neuverbindung sofort schließen.
+        connections = StreamConnections(
+            okHttp.newBuilder().readTimeout(STREAM_READ_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS).build(),
+        )
         val httpFactory = DataSource.Factory {
             val extra = streamReferrer?.let { mapOf("Referer" to it) }.orEmpty()
-            DefaultDataSource.Factory(
-                context,
-                // Kürzeres Lese-Zeitlimit für Streams: Hängt die Verbindung, kommt nach 15 s ein Fehler
-                // und die Wiederverbindung greift, statt 45 s lang mit leerem Puffer zu warten.
-                OkHttpDataSource.Factory(
-                    okHttp.newBuilder().readTimeout(STREAM_READ_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS).build(),
-                ).setUserAgent(streamUserAgent ?: Net.userAgentFor(settings.userAgent))
-                    .setDefaultRequestProperties(extra),
-            ).createDataSource()
+            LiveReadPacer.wrap(
+                TsOverlapSkipDataSource.wrap(
+                    DefaultDataSource.Factory(
+                        context,
+                        // Kürzeres Lese-Zeitlimit für Streams: Hängt die Verbindung, kommt nach 15 s ein Fehler
+                        // und die Wiederverbindung greift, statt 45 s lang mit leerem Puffer zu warten.
+                        OkHttpDataSource.Factory(connections).setUserAgent(streamUserAgent ?: Net.userAgentFor(settings.userAgent))
+                            .setDefaultRequestProperties(extra)
+                            .setTransferListener(byteCounter),
+                    ).createDataSource(),
+                    liveJoin,
+                    liveTsFilter,
+                ),
+                shouldPace = {
+                    liveMode && LiveReadPacer.shouldPace(bufferedMs.get(), liveBufferMaxMs)
+                },
+                bytesPerSec = {
+                    val kbps = networkKbps
+                    if (kbps != null && kbps > 0) (kbps * 1000) / 8 else LiveReadPacer.DEFAULT_BYTES_PER_SEC
+                },
+            )
         }
         // Live-TS: Beendet der Anbieter die Verbindung, wird sofort neu geöffnet, ohne den Player anzufassen.
         val dataSource = DataSource.Factory {
             ReconnectingDataSource(
                 httpFactory,
-                enabled = { seamlessLive },
-                onReconnect = { bytes, millis ->
-                    diag.event("Anbieter beendete nach ${bytes / 1024} KB / ${millis / 1000} s, nahtlos neu verbunden")
+                enabled = { seamlessLive && !chainBlocked },
+                stallEnabled = { stallReconnectLive },
+                takeStallKick = { stallKick.getAndSet(false).also { if (it) lastEndWasKick = true } },
+                onReopen = { liveJoin.arm(sameStream = true) },
+                reopenMaxDelayMs = { CHAIN_DELAY_MS },
+                shouldWaitBeforeReopen = { bufferedMs.get() > CHAIN_EARLY_BUFFER_MS },
+                onReconnect = { bytes, millis, kicked ->
+                    seamlessCount.incrementAndGet()
+                    lastFix = if (kicked) "Stillstand → nahtlos" else "Anbieter-Ende → nahtlos"
+                    val why = if (kicked) "Daten-Stillstand" else "Anbieter beendete"
+                    diag.event("$why nach ${bytes / 1024} KB / ${millis / 1000} s, nahtlos im selben Strom (Decoder bleibt)")
                 },
             )
         }
@@ -276,7 +370,30 @@ class PlayerController(
                     DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM,
             )
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSource, extractors)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+            .setLoadErrorHandlingPolicy(
+                // Wie DefaultLoadErrorHandlingPolicy(6); nur bei „Verbindung belegt“ (406, 429 …) mit Pause.
+                StreamErrorPolicy { code ->
+                    limitedAt = android.os.SystemClock.elapsedRealtime()
+                    // Lehnt der Anbieter eine angeschlossene Verbindung ab, ist die alte Sitzung bei ihm noch
+                    // nicht frei. Dann für diesen Sender nicht mehr anschließen (zurück zum Verhalten aus 1.0.77).
+                    if ((chainCount > 0 || seamlessCount.get() > 0) && !chainBlocked) {
+                        chainBlocked = true
+                        seamlessLive = false
+                        diag.issue("Anschließen abgeschaltet: Anbieter meldet HTTP $code")
+                        scope.launch {
+                            // Abgelehntes angeschlossenes Stück entfernen; der Rest des Puffers läuft, danach
+                            // verbindet der Weg aus 1.0.77 neu (bei fast leerem Puffer, mit Pause).
+                            val n = player.mediaItemCount
+                            val i = player.currentMediaItemIndex
+                            if (!released && n > i + 1) {
+                                player.removeMediaItems(i + 1, n)
+                                eofPending = true
+                            }
+                        }
+                    }
+                    diag.issue("Anbieter: Verbindung belegt (HTTP $code)")
+                },
+            )
 
         // Wie bis 1.0.52: Minimum und Maximum getrennt, Zeit vor Größe. Die Gleichsetzung in 1.0.53 hat
         // das Ruckeln nicht behoben (der Anbieter beendet den Strom unabhängig vom Lesen) und ist zurückgenommen.
@@ -284,6 +401,8 @@ class PlayerController(
         val capped = PlaybackBuffer.capBytes(wantedBytes, memoryClass)
         val bytes = if (compat) minOf(capped, CompatMode.BUFFER_BYTES) else capped
         liveBufferMaxMs = maxMs.toLong()
+        val (cushionBase, cushionStep, cushionCap) = PlaybackBuffer.cushion(settings.buffer)
+        cushion = LiveCushion(cushionBase, cushionStep, cushionCap.coerceAtMost(maxMs - 3_000L))
         val (liveStartMs, liveAfterRebufferMs) = PlaybackBuffer.liveStart(settings.buffer)
         val loadControl = LiveAwareLoadControl(
             DefaultLoadControl.Builder()
@@ -294,6 +413,8 @@ class PlayerController(
             liveStartMs = liveStartMs,
             liveAfterRebufferMs = liveAfterRebufferMs,
             isLive = { liveMode },
+            liveMaxMs = maxMs.toLong(),
+            targetBytes = bytes,
         )
 
         var params = trackSelector.buildUponParameters().setMaxAudioChannelCount(maxChannels)
@@ -309,6 +430,8 @@ class PlayerController(
             .setStuckPlayingDetectionTimeoutMs(STUCK_PLAYING_TIMEOUT_MS)
             .setMediaSourceFactory(mediaSourceFactory)
             .setHandleAudioBecomingNoisy(true)
+            // Stille überspringen würde nach einem Anschluss wie eine Ton-Lücke wirken.
+            .setSkipSilenceEnabled(false)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -361,7 +484,7 @@ class PlayerController(
         stall.reset()
         frames.reset()
         dropWindowSince = 0L
-        bufferingSince = 0L
+        bufferingWatchdog.reset()
         diag.reset()
         audioDecoderStage = 0
         playingSince = 0L
@@ -387,8 +510,49 @@ class PlayerController(
         val live = liveEdge(item)
         liveMode = live
         eofPending = false
-        seamlessLive = live && settings.seamless && !Urls.isHls(item.url)
-        diag.format = if (Urls.isHls(item.url)) "HLS" else "TS"
+        val streamType = streamType(item.url)
+        // Nahtlos im selben Extraktor (kein Renderer-Reset beim Anschluss): wenn „Bei Abbruch
+        // oder Datenstillstand neu verbinden“ an ist (Standard) oder die Test-Einstellung
+        // „Nahtlose Neuverbindung“. Der PTS-Filter verwirft Anbieter-Vorlauf, ohne auf das
+        // nächste Schlüsselbild zu warten (sonst eine Lücke von bis zu einer GOP, oft ~1 s).
+        stallReconnectLive = live && stallReconnectOn && streamType == C.CONTENT_TYPE_OTHER
+        seamlessLive = live && streamType == C.CONTENT_TYPE_OTHER && (stallReconnectLive || settings.seamless)
+        liveTsFilter = live && streamType == C.CONTENT_TYPE_OTHER
+        stallGuard.reset()
+        stallKick.set(false)
+        lastEndWasKick = false
+        liveMediaItem = null
+        liveJoin.reset()
+        chainCount = 0
+        emptyChains = 0
+        chainJob?.cancel()
+        chainBlocked = false
+        lastByteCount = -1L
+        freezeGraceUntil = 0L
+        decoderSwitchesThisChannel = 0
+        decoderNote = null
+        seamlessCount.set(0)
+        lastFix = null
+        hitchReason = null
+        hitchUntil = 0L
+        videoDecoderInits = 0
+        readyOnce = false
+        cushion.reset()
+        flow.reset()
+        reconnectsThisChannel = 0
+        networkKbps = null
+        rateAt = 0L
+        lastPlaybackState = Player.STATE_IDLE
+        if (appliedSpeed != 1f) {
+            appliedSpeed = 1f
+            player.setPlaybackSpeed(1f)
+        }
+        diag.format = when (streamType) {
+            C.CONTENT_TYPE_HLS -> "HLS"
+            C.CONTENT_TYPE_DASH -> "DASH"
+            C.CONTENT_TYPE_OTHER -> "TS"
+            else -> "Adaptiv"
+        }
         diag.agent = settings.userAgent
         val mediaItem = MediaItem.Builder()
             .setUri(hdr.url)
@@ -404,12 +568,15 @@ class PlayerController(
                             .setTargetOffsetMs(liveBufferMaxMs)
                             .setMaxOffsetMs(liveBufferMaxMs)
                             .setMinPlaybackSpeed(0.98f)
-                            .setMaxPlaybackSpeed(1.02f)
+                            // Nie schneller als Echtzeit: Mit 1,02 holt Media3 (HLS mit Zeitstempeln) zum
+                            // Zielabstand auf und spielt dabei den Puffer stetig leer.
+                            .setMaxPlaybackSpeed(1f)
                             .build(),
                     )
                 }
             }
             .build()
+        bufferedMs.set(0)
         _state.update {
             it.copy(
                 loading = true, playing = false, error = null, notice = null, ended = false,
@@ -419,6 +586,10 @@ class PlayerController(
                 isLive = liveEdge(item),
             )
         }
+        liveMediaItem = if (stallReconnectLive) mediaItem else null
+        // Senderwechsel: die alte Verbindung sofort schließen (nicht erst nach dem Lese-Zeitlimit), sonst zählt der
+        // Anbieter sie noch mit und lehnt die neue mit 406 ab. Der Start selbst bleibt wie in 1.0.77.
+        connections.closeAll()
         player.setMediaItem(mediaItem, if (startMs > 0) startMs else C.TIME_UNSET)
         player.prepare()
         player.playWhenReady = true
@@ -427,7 +598,10 @@ class PlayerController(
     fun retry() {
         if (released) return
         reconnectAttempts = 0
+        bufferingWatchdog.reset()
         _state.update { it.copy(error = null, loading = true) }
+        connections.closeAll()
+        trimToCurrent()
         if (liveEdge(current)) player.seekToDefaultPosition()
         player.prepare()
         player.playWhenReady = true
@@ -440,12 +614,13 @@ class PlayerController(
     fun onBackground() {
         if (released) return
         inBackground = true
+        bufferingWatchdog.reset()
         reconnectJob?.cancel()
         reconnectJob = null
         current?.let { saveProgress(it, force = true) }
         player.pause()
         if (liveEdge(current)) {
-            player.stop()
+            stopStream()
             stoppedForBackground = true
         }
     }
@@ -533,7 +708,10 @@ class PlayerController(
         gain.release()
         player.removeListener(listener)
         player.removeAnalyticsListener(analytics)
+        chainJob?.cancel()
         player.release()
+        // Hängende Verbindung nicht bis zum Lese-Zeitlimit offen lassen (zählt beim Anbieter mit).
+        connections.closeAll()
     }
 
     // ------------------------------------------------------------------ Audio
@@ -617,12 +795,57 @@ class PlayerController(
     // ------------------------------------------------------------------ Listener
 
     private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Angeschlossenes Stück läuft: das abgespielte vorherige entfernen.
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+            val index = player.currentMediaItemIndex
+            if (index <= 0) return
+            freezeGraceUntil = SystemClock.elapsedRealtime() + FREEZE_GRACE_MS
+            stallGuard.reset()
+            // Kein Seek: Live-TS ist nicht seekbar, Media3 würde das als Sprung auf 0 werten
+            // und den ganzen Puffer verwerfen. Bei anderer Zeitachse (MISMATCH) einfach
+            // weiterlaufen – das neue Stück hat eine eigene Zeitachse.
+            if (liveJoin.mismatch()) {
+                lastFix = "Anschluss (neue Zeitachse)"
+                diag.event("Zeitstempel passen nicht, neue Verbindung läuft ohne Sprung (Puffer ${player.totalBufferedDuration / 1000} s)")
+            } else if (liveJoin.joined()) {
+                val gap = liveJoin.keyframeGapMs()
+                if (gap >= 200L) {
+                    noteHitch("Lücke bis Schlüsselbild (${gap} ms)")
+                    diag.event("Angeschlossene Verbindung ohne Rücksprung, ${gap} ms bis zum Schlüsselbild (Puffer ${player.totalBufferedDuration / 1000} s)")
+                } else {
+                    noteHitch("Anschluss (Decoder neu)")
+                    diag.event("Angeschlossene Verbindung ohne Rücksprung (Puffer ${player.totalBufferedDuration / 1000} s)")
+                }
+            } else {
+                noteHitch("Anschluss (Decoder neu)")
+                diag.event("Angeschlossene Verbindung läuft (Puffer ${player.totalBufferedDuration / 1000} s)")
+            }
+            scope.launch { if (!released && player.currentMediaItemIndex > 0) player.removeMediaItems(0, player.currentMediaItemIndex) }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_READY -> {
+                    lastPlaybackState = playbackState
                     _state.update { it.copy(loading = false, error = null) }
                 }
-                Player.STATE_BUFFERING -> _state.update { it.copy(loading = true) }
+                Player.STATE_BUFFERING -> {
+                    // Puffer wirklich leer: Vorlauf-Ziel anheben. Ein kurzer BUFFERING-Zustand bei
+                    // vollem Puffer (Anschluss, Decoder-Reset) ist ein Ruckler, kein Leerlaufen.
+                    if (lastPlaybackState == Player.STATE_READY && liveMode) {
+                        val buffered = player.totalBufferedDuration
+                        if (buffered < 2_000L) {
+                            cushion.onRebuffer()
+                            diag.event("Puffer leer (${cushion.rebuffers}.), Ziel-Vorlauf ${cushion.targetMs / 1000} s")
+                        } else {
+                            noteHitch(hitchReason ?: hitchFromPending())
+                            diag.event("Kurz gehakt bei Puffer ${buffered / 1000} s")
+                        }
+                    }
+                    lastPlaybackState = playbackState
+                    _state.update { it.copy(loading = true) }
+                }
                 Player.STATE_ENDED -> {
                     // Ein Live-Sender endet nie. Schließt der Anbieter die Verbindung (Zeit- oder
                     // Verbindungslimit), läuft der Puffer leer und der Player meldet "Ende": neu verbinden.
@@ -698,6 +921,14 @@ class PlayerController(
             refreshSignal()
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            bufferingWatchdog.reset()
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             handleError(error)
         }
@@ -711,6 +942,8 @@ class PlayerController(
             initializationDurationMs: Long,
         ) {
             diag.videoDecoder = decoderName
+            videoDecoderInits++
+            if (videoDecoderInits > 1 && liveMode) noteHitch("Decoder neu")
         }
 
         override fun onAudioDecoderInitialized(
@@ -724,6 +957,9 @@ class PlayerController(
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             diag.dropped += droppedFrames
+            if (droppedFrames > 0 && liveMode && player.totalBufferedDuration >= 3_000L) {
+                noteHitch("Bilder verloren")
+            }
         }
 
         override fun onLoadCompleted(
@@ -732,13 +968,15 @@ class PlayerController(
             mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
         ) {
             // Bei einem Live-.ts-Stream endet das Laden nur, wenn der Server die Verbindung schließt.
-            // Bei HLS endet jedes Segment und jede Playlist-Abfrage normal: das ist kein Anbieter-Ende
-            // und darf keinen Neustart auslösen.
+            // Bei adaptiven Streams (z. B. HLS und DASH) beendet jedes Segment regulär einen Ladevorgang.
+            // Das ist kein Anbieter-Ende und darf keinen Neustart auslösen.
             val item = current
-            if (liveEdge(item) && item != null && !Urls.isHls(item.url) &&
+            if (item != null && liveEdge(item) && streamType(item.url) == C.CONTENT_TYPE_OTHER &&
                 mediaLoadData.dataType == C.DATA_TYPE_MEDIA
             ) {
-                eofPending = true
+                val kicked = lastEndWasKick
+                lastEndWasKick = false
+                if (!chainNextLive(eventTime.windowIndex, loadEventInfo.bytesLoaded, kicked)) eofPending = true
                 diag.event(
                     "Laden beendet: ${loadEventInfo.bytesLoaded / 1024} KB in ${loadEventInfo.loadDurationMs / 1000} s, " +
                         "Puffer ${player.totalBufferedDuration / 1000} s",
@@ -768,6 +1006,7 @@ class PlayerController(
             elapsedSinceLastFeedMs: Long,
         ) {
             diag.underruns++
+            if (liveMode) noteHitch("Ton-Lücke")
         }
 
         override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
@@ -802,6 +1041,7 @@ class PlayerController(
         if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             behindLiveWindowCount++
             if (behindLiveWindowCount <= MAX_BEHIND_LIVE_WINDOW || !tryReconnect()) {
+                connections.closeAll()
                 player.seekToDefaultPosition()
                 player.prepare()
                 player.playWhenReady = true
@@ -898,7 +1138,7 @@ class PlayerController(
     private fun restartForDecoder() {
         diag.audioDecoder = null
         if (liveEdge(current)) player.seekToDefaultPosition()
-        player.stop()
+        stopStream()
         player.prepare()
         player.playWhenReady = true
     }
@@ -926,6 +1166,29 @@ class PlayerController(
      */
     private fun onFrozenPicture() {
         if (released || inBackground) return
+        // Steht das Bild wegen des Stroms (Neuverbindung gerade erst, Daten-Stillstand, Puffer leer),
+        // ist der Decoder unschuldig: nicht wechseln. Der Stillstand-/Puffer-Wächter kümmert sich.
+        val now = SystemClock.elapsedRealtime()
+        val streamCause = when {
+            now < freezeGraceUntil -> "kurz nach Neuverbindung"
+            stallGuard.stalledMs(now) >= 1_000L -> "Daten-Stillstand"
+            player.totalBufferedDuration < FREEZE_MIN_BUFFER_MS -> "Puffer fast leer"
+            else -> null
+        }
+        if (streamCause != null) {
+            decoderNote = "Bild stand ($streamCause), Decoder bleibt"
+            diag.event("Bild steht, $streamCause: kein Decoder-Wechsel")
+            return
+        }
+        // Höchstens ein Wechsel je Sender. Steht das Bild danach wieder, sauber neu verbinden statt hin und her.
+        if (decoderSwitchesThisChannel >= 1) {
+            decoderNote = "Bild stand erneut, kein 2. Wechsel → Neustart"
+            diag.issue("Bild steht erneut (kein weiterer Decoder-Wechsel)")
+            freezeGraceUntil = now + FREEZE_GRACE_MS
+            if (tryReconnect()) return
+            stuckError("Das Bild bleibt stehen.")
+            return
+        }
         val mime = player.videoFormat?.sampleMimeType
         val decoder = diag.videoDecoder
         val older = compat
@@ -933,11 +1196,14 @@ class PlayerController(
         if (older && software && !videoDecoders.restarted(mime)) {
             videoDecoders.fallbackFromSoftware(mime, decoder)
             videoDecoders.markRestarted(mime)
+            decoderSwitchesThisChannel++
+            freezeGraceUntil = now + FREEZE_GRACE_MS
+            decoderNote = "Software stand → Hardware"
             diag.issue("Software-Bilddecoder stockt; Hardware-Fallback")
             notice("Software-Bilddecoder stockt. Hardware wird versucht …")
             stall.reset()
             frames.reset()
-            player.stop()
+            stopStream()
             player.prepare()
             player.playWhenReady = true
             return
@@ -955,6 +1221,9 @@ class PlayerController(
             return
         }
         videoDecoders.markRestarted(mime)
+        decoderSwitchesThisChannel++
+        freezeGraceUntil = now + FREEZE_GRACE_MS
+        decoderNote = "gewechselt: ${decoder ?: "?"} stand ${frozenFramesMs / 1000} s bei Puffer ${player.totalBufferedDuration / 1000} s"
         diag.issue(if (older) "Software-Bilddecoder" else "Bilddecoder wird gewechselt")
         notice(
             if (older) "Bilddecoder des Sticks bleibt stehen. Software-Decoder wird geladen …"
@@ -962,7 +1231,7 @@ class PlayerController(
         )
         stall.reset()
         frames.reset()
-        player.stop()
+        stopStream()
         player.prepare()
         player.playWhenReady = true
     }
@@ -1002,7 +1271,12 @@ class PlayerController(
     private fun onBufferStuck() {
         if (released || inBackground) return
         diag.issue("Puffern ohne Daten")
-        if (tryReconnect()) return
+        val bufferedAtTimeout = player.bufferedPosition
+        val scheduled = tryReconnect {
+            player.playbackState == Player.STATE_BUFFERING && player.playWhenReady &&
+                player.bufferedPosition - bufferedAtTimeout < BufferProgressWatchdog.MIN_PROGRESS_MS
+        }
+        if (scheduled) return
         stuckError("Der Sender lädt nicht weiter.")
     }
 
@@ -1046,14 +1320,20 @@ class PlayerController(
         return null
     }
 
-    private fun tryReconnect(): Boolean {
+    private fun tryReconnect(stillNeeded: () -> Boolean = { true }): Boolean {
         if (inBackground || released) return false
         if (!settings.reconnect) return false
         if (reconnectAttempts >= MAX_RECONNECTS) return false
         reconnectAttempts++
         diag.event("Neuverbindung $reconnectAttempts, Puffer ${player.totalBufferedDuration / 1000} s, ${diag.lastIssue ?: "ohne Fehler"}")
         val live = liveEdge(current)
-        val wait = ReconnectBackoff.waitMs(reconnectAttempts, live)
+        reconnectsThisChannel++
+        lastFix = (diag.lastIssue ?: "Fehler") + " → Neustart"
+        val limited = limitedAt != 0L && android.os.SystemClock.elapsedRealtime() - limitedAt < LIMIT_RECENT_MS
+        val wait = ReconnectBackoff.waitMs(reconnectAttempts, live, limited)
+        // Nach einem Fehler ist der Player schon gestoppt: hängende alte Verbindung sofort schließen,
+        // damit der Anbieter sie nicht mehr zählt, wenn die neue kommt.
+        if (live && player.playbackState == Player.STATE_IDLE) connections.closeAll()
         if (ReconnectBackoff.showNotice(reconnectAttempts, live)) {
             notice(
                 "Verbindung unterbrochen – neuer Versuch $reconnectAttempts/$MAX_RECONNECTS …\n${diagnosisLine()}",
@@ -1065,9 +1345,16 @@ class PlayerController(
         reconnectJob = scope.launch {
             delay(wait)
             if (released || inBackground) return@launch
+            if (!stillNeeded()) {
+                reconnectAttempts = (reconnectAttempts - 1).coerceAtLeast(0)
+                _state.update { it.copy(loading = player.playbackState == Player.STATE_BUFFERING) }
+                return@launch
+            }
+            bufferingWatchdog.reset()
+            freezeGraceUntil = SystemClock.elapsedRealtime() + FREEZE_GRACE_MS
             if (liveEdge(current)) {
                 // Alte Verbindung sicher schließen, damit der Anbieter kein Verbindungslimit meldet.
-                player.stop()
+                stopStream()
                 player.seekToDefaultPosition()
             }
             player.prepare()
@@ -1080,10 +1367,207 @@ class PlayerController(
     private fun reconnectNow() {
         if (released || inBackground || !settings.reconnect) return
         diag.event("Neustart bei Puffer ${player.totalBufferedDuration / 1000} s (Anbieter hat beendet)")
-        player.stop()
+        reconnectsThisChannel++
+        lastFix = "Anbieter-Ende → Neustart"
+        freezeGraceUntil = SystemClock.elapsedRealtime() + FREEZE_GRACE_MS
+        bufferingWatchdog.reset()
+        stopStream()
         player.seekToDefaultPosition()
         player.prepare()
         player.playWhenReady = true
+    }
+
+    private fun noteHitch(reason: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (reason == hitchReason && now < hitchUntil) {
+            hitchUntil = now + HITCH_HOLD_MS
+            return
+        }
+        hitchReason = reason
+        hitchUntil = now + HITCH_HOLD_MS
+        diag.event("Ruckler: $reason")
+    }
+
+    private fun currentHitch(): String? {
+        val reason = hitchReason ?: return null
+        if (SystemClock.elapsedRealtime() > hitchUntil) {
+            hitchReason = null
+            return null
+        }
+        return reason
+    }
+
+    /** Fallback, wenn der Player bei vollem Puffer kurz in BUFFERING fällt. */
+    private fun hitchFromPending(): String = when {
+        liveJoin.keyframeGapMs() >= 200L -> "Lücke bis Schlüsselbild (${liveJoin.keyframeGapMs()} ms)"
+        player.mediaItemCount > 1 -> "Anschluss (Decoder neu)"
+        else -> "Bildstand bei vollem Puffer"
+    }
+
+    /**
+     * Eine Zeile für die Puffer-Diagnose: Puffer/Ziel, Tempo, Zulauf und Wiedergabe als Vielfaches der
+     * Echtzeit, Datenrate, wie oft der Puffer leer lief und neu verbunden wurde.
+     */
+    private fun refreshBufferDiag(item: PlayItem) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        // Geladen = Position + gesamter Puffer (auch ein schon angeschlossenes nächstes Stück).
+        flow.add(now, player.currentPosition + player.totalBufferedDuration.coerceAtLeast(0L), player.currentPosition)
+        val bytes = bytesLoaded.get()
+        if (bytes != lastByteCount) {
+            lastByteCount = bytes
+            lastByteAt = now
+        }
+        if (rateAt == 0L) {
+            rateAt = now
+            rateBytes = bytes
+        } else if (now - rateAt >= 5_000L) {
+            networkKbps = ((bytes - rateBytes) * 8 / (now - rateAt)).toInt()
+            rateAt = now
+            rateBytes = bytes
+        }
+        val live = liveEdge(item)
+        val fmt = when (streamType(item.url)) {
+            C.CONTENT_TYPE_HLS -> "HLS"
+            C.CONTENT_TYPE_DASH -> "DASH"
+            C.CONTENT_TYPE_OTHER -> "TS"
+            else -> "?"
+        }
+        val videoKbps = player.videoFormat?.let { f -> (f.averageBitrate.takeIf { it > 0 } ?: f.bitrate.takeIf { it > 0 })?.div(1000) }
+        if (liveJoin.remapped() && lastFix != "Anschluss (Zeitachse angeglichen)") {
+            lastFix = "Anschluss (Zeitachse angeglichen)"
+        }
+        val line = BufferDiag.line(
+            format = fmt,
+            bufferedMs = player.totalBufferedDuration,
+            targetMs = if (live && cushionOn) cushion.targetMs else null,
+            speed = player.playbackParameters.speed,
+            supply = flow.supplyRate(),
+            play = flow.playRate(),
+            networkKbps = networkKbps,
+            videoKbps = videoKbps,
+            rebuffers = cushion.rebuffers,
+            reconnects = reconnectsThisChannel,
+            seamless = seamlessCount.get(),
+            // Seit wann kein Byte mehr kam – nur, wenn der Player auch Daten will (nicht bei bewusster Ladepause).
+            stallMs = if (player.isLoading || eofPending) now - lastByteAt else 0L,
+            chains = chainCount,
+            loadPaused = live && !player.isLoading && !eofPending && player.playbackState == Player.STATE_READY,
+            lastFix = lastFix,
+            decoderNote = decoderNote,
+            hitch = currentHitch(),
+        )
+        _state.update { if (it.bufferDiag == line) it else it.copy(bufferDiag = line) }
+    }
+
+    /**
+     * Live-TS: Der Player will nachladen, aber seit [SupplyStallGuard.THRESHOLD_MS] kommt kaum ein Byte (der Anbieter
+     * hält die Verbindung offen, schickt aber nichts). Dann die hängende Verbindung abbrechen; die Datenquelle meldet
+     * das als Ende, und [chainNextLive] schließt sofort eine neue Verbindung als nächstes Stück an, während der
+     * restliche Puffer weiterläuft. Nicht beim Start (erst nach dem ersten Bild), nicht bei vollem Puffer.
+     */
+    private fun checkSupplyStall() {
+        val now = SystemClock.elapsedRealtime()
+        val active = stallReconnectLive && readyOnce && !inBackground && player.playWhenReady &&
+            player.isLoading && player.playbackState != Player.STATE_IDLE
+        // Nicht schon nach 3 s bei viel Restpuffer abbrechen: erst wenn der Puffer knapp wird
+        // (unter [CHAIN_EARLY_BUFFER_MS]), sonst würde eine neue Verbindung mit Vorlauf zu früh
+        // angeschlossen.
+        if (stallGuard.observe(now, active, bytesLoaded.get(), player.totalBufferedDuration, CHAIN_EARLY_BUFFER_MS)) {
+            val stalledS = stallGuard.stalledMs(now) / 1000
+            diag.issue("Kein Datenzulauf seit $stalledS s")
+            stallKick.set(true)
+            val closed = connections.closeAll()
+            if (closed == 0) {
+                stallKick.set(false)
+            } else {
+                lastFix = if (seamlessLive) "Stillstand $stalledS s → nahtlos" else "Stillstand $stalledS s → neue Verbindung"
+                diag.event("Daten-Stillstand $stalledS s bei Puffer ${player.totalBufferedDuration / 1000} s: Verbindung abgebrochen")
+            }
+        }
+        // Daten fließen wieder: eine nicht abgeholte Markierung darf keinen späteren Fehler verdecken.
+        if (stallGuard.kicks == 0) stallKick.set(false)
+    }
+
+    /**
+     * Live-TS: Die Verbindung ist zu Ende (Anbieter hat geschlossen oder wir haben wegen Stillstand abgebrochen).
+     * Fallback, wenn die nahtlose Neuöffnung im selben Strom nicht greift: dieselbe Adresse als
+     * nächstes Stück der Wiedergabeliste anhängen. Media3 lädt es, während der Rest des Puffers läuft.
+     * Der Wechsel ist ein neuer Extraktor (Renderer-Reset möglich). Liefern mehrere Verbindungen
+     * nacheinander kaum Daten, wird nicht mehr angeschlossen und die normale Wiederverbindung greift.
+     */
+    private fun chainNextLive(windowIndex: Int, bytes: Long, kicked: Boolean): Boolean {
+        val next = liveMediaItem ?: return false
+        if (released || inBackground || !settings.reconnect) return false
+        // Nur das letzte Stück der Liste bekommt einen Nachfolger.
+        if (windowIndex != player.mediaItemCount - 1) return true
+        if (chainBlocked) return false
+        val now = SystemClock.elapsedRealtime()
+        if (limitedAt != 0L && now - limitedAt < LIMIT_RECENT_MS) {
+            diag.event("Kein Anschluss: Anbieter meldete eben „belegt“")
+            return false
+        }
+        emptyChains = if (bytes < CHAIN_MIN_BYTES) emptyChains + 1 else 0
+        if (emptyChains > MAX_EMPTY_CHAINS) {
+            diag.issue("Anbieter liefert nach Neuverbindung nichts")
+            return false
+        }
+        val item = current
+        chainJob?.cancel()
+        chainJob = scope.launch {
+            // Nie zwei Verbindungen gleichzeitig: die alte ist zu Ende; dem Anbieter 2,5 s Zeit geben, die Sitzung
+            // freizugeben (sofort neu → 406 auf manchen Anschlüssen). Die Wartezeit entfällt, sobald der Puffer
+            // unter 6 s fällt – dann muss die neue Verbindung rechtzeitig sitzen.
+            val until = SystemClock.elapsedRealtime() + CHAIN_DELAY_MS
+            while (SystemClock.elapsedRealtime() < until && player.totalBufferedDuration > CHAIN_EARLY_BUFFER_MS) delay(100)
+            val state = player.playbackState
+            if (released || inBackground || chainBlocked || current !== item ||
+                state == Player.STATE_IDLE || state == Player.STATE_ENDED ||
+                windowIndex != player.mediaItemCount - 1
+            ) return@launch
+            connections.closeAll()
+            chainCount++
+            liveJoin.arm(sameStream = false)
+            lastFix = if (kicked) "Stillstand → angeschlossen" else "Anbieter-Ende → angeschlossen"
+            diag.event("Neue Verbindung angeschlossen ($chainCount.), Puffer ${player.totalBufferedDuration / 1000} s")
+            player.addMediaItem(next)
+        }
+        return true
+    }
+
+    /** Vor einem Neuaufbau: nur das laufende Stück behalten. */
+    private fun trimToCurrent() {
+        val n = player.mediaItemCount
+        if (n <= 1) return
+        val i = player.currentMediaItemIndex
+        if (i + 1 < n) player.removeMediaItems(i + 1, n)
+        if (i > 0) player.removeMediaItems(0, i)
+    }
+
+    /** Player anhalten und offene Stream-Verbindungen sofort schließen (nicht erst nach dem Lese-Zeitlimit). */
+    private fun stopStream() {
+        chainJob?.cancel()
+        player.stop()
+        trimToCurrent()
+        val closed = connections.closeAll()
+        if (closed > 0) diag.event("Alte Verbindung geschlossen ($closed)")
+    }
+
+    /**
+     * Live: Tempo nach dem Vorlauf ([LiveCushion]), nur bei laufender Wiedergabe. Filme, Serien und
+     * Archiv bleiben immer bei normalem Tempo. Media3 hält die Tonhöhe gleich.
+     */
+    private fun adjustLiveSpeed(item: PlayItem) {
+        // Alle Live-Sender (TS, HLS, DASH). Bei HLS/DASH schaltet ein Tempo unter 1 Media3s eigene
+        // Live-Tempo-Steuerung so lange ab; die darf ohnehin nie schneller als 1 spielen.
+        val wanted = when {
+            !liveEdge(item) || !cushionOn || inBackground -> 1f
+            player.playbackState != Player.STATE_READY || !player.playWhenReady -> appliedSpeed
+            else -> cushion.speedFor(player.totalBufferedDuration.coerceAtLeast(0L), appliedSpeed)
+        }
+        if (wanted == appliedSpeed) return
+        diag.event(if (wanted < 1f) "Vorlauf aufbauen: Tempo ${(wanted * 100).toInt()} %" else "Vorlauf ${cushion.targetMs / 1000} s erreicht")
+        appliedSpeed = wanted
+        player.setPlaybackSpeed(wanted)
     }
 
     private fun friendlyError(code: Int): String = when (code) {
@@ -1132,15 +1616,21 @@ class PlayerController(
                 val item = current ?: continue
                 val dur = player.duration
                 val live = liveEdge(item)
+                val buffer = if (live) player.totalBufferedDuration.coerceAtLeast(0L) else player.bufferedPosition
+                bufferedMs.set(buffer)
                 _state.update {
                     it.copy(
                         positionMs = if (live) 0 else player.currentPosition,
                         durationMs = if (dur == C.TIME_UNSET || live) 0 else dur,
-                        bufferedMs = if (live) player.totalBufferedDuration.coerceAtLeast(0L) else player.bufferedPosition,
+                        bufferedMs = buffer,
                         bufferMaxMs = if (live) liveBufferMaxMs else 0L,
                     )
                 }
                 refreshSignal()
+                adjustLiveSpeed(item)
+                if (player.playbackState == Player.STATE_READY) readyOnce = true
+                checkSupplyStall()
+                if (bufferDiagOn) refreshBufferDiag(item)
                 val now = System.currentTimeMillis()
                 val running = player.isPlaying && !inBackground
                 if (stall.observe(now, running, player.currentPosition)) {
@@ -1159,12 +1649,7 @@ class PlayerController(
                     reconnectNow()
                 }
                 val buffering = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady && !inBackground
-                if (!buffering) {
-                    bufferingSince = 0L
-                } else if (bufferingSince == 0L) {
-                    bufferingSince = now
-                } else if (now - bufferingSince > BUFFER_STUCK_MS) {
-                    bufferingSince = now
+                if (bufferingWatchdog.observe(SystemClock.elapsedRealtime(), buffering, player.bufferedPosition)) {
                     onBufferStuck()
                 }
                 if (player.isPlaying) {
@@ -1192,6 +1677,9 @@ class PlayerController(
         }
     }
 
+    private fun streamType(url: String): Int =
+        if (Urls.isHls(url)) C.CONTENT_TYPE_HLS else Util.inferContentType(Uri.parse(url))
+
     /** Live-Rand. Archiv einer vergangenen Sendung bleibt spulbar. */
     private fun liveEdge(item: PlayItem?): Boolean = item != null && item.kind == PlayKind.LIVE && !item.catchup
 
@@ -1214,11 +1702,23 @@ class PlayerController(
         const val MAX_RECONNECTS = 8
         const val MAX_BEHIND_LIVE_WINDOW = 3
         const val FROZEN_FRAMES_MS = 8_000L
-        const val EOF_RECONNECT_BUFFER_MS = 5_000L
-        const val BUFFER_STUCK_MS = 10_000L
+        /** Nach einer Neuverbindung oder einem Decoder-Wechsel so lange keinen Decoder-Wechsel. */
+        const val FREEZE_GRACE_MS = 8_000L
+        /** Darunter steht das Bild wegen des Stroms, nicht wegen des Decoders. */
+        const val FREEZE_MIN_BUFFER_MS = 1_000L
+        /** Weniger als das in einer Verbindung zählt als „nichts geliefert“. */
+        const val CHAIN_MIN_BYTES = 64L * 1024
+        const val MAX_EMPTY_CHAINS = 2
+        /** Pause zwischen dem Ende einer Verbindung und der angeschlossenen neuen. */
+        const val CHAIN_DELAY_MS = 2_500L
+        /** Wird der Puffer knapper, sofort anschließen. */
+        const val CHAIN_EARLY_BUFFER_MS = 6_000L
+        const val HITCH_HOLD_MS = 20_000L
+        const val EOF_RECONNECT_BUFFER_MS = 750L
         const val STREAM_READ_TIMEOUT_S = 15L
         const val STALL_AUDIO_SUSPECT_BUFFER_MS = 2_000L
         const val STUCK_PLAYING_TIMEOUT_MS = 30_000
+        const val LIMIT_RECENT_MS = 20_000L
     }
 }
 

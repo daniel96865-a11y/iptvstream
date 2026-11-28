@@ -1,5 +1,6 @@
 package de.dgstudios.iptvstream.tv
 
+import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
 
 import de.dgstudios.iptvstream.core.ui.AccentBar
@@ -287,7 +288,7 @@ fun TvStatusLine(sync: SyncState, epg: EpgState) {
         }
         sync.error != null -> {
             text = sync.error!!
-            color = Color(0xFFFF8A8A)
+            color = Color(0xFFFF8A8A).ui
         }
         epg.running -> {
             text = epg.message
@@ -296,7 +297,7 @@ fun TvStatusLine(sync: SyncState, epg: EpgState) {
         }
         epg.error != null -> {
             text = epg.error!!
-            color = Color(0xFFFFB27A)
+            color = Color(0xFFFFB27A).ui
         }
         else -> return
     }

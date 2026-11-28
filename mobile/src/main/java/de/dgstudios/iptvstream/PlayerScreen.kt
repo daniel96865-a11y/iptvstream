@@ -1,5 +1,6 @@
 package de.dgstudios.iptvstream
 
+import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.AccentBar
 import android.app.Activity
 import android.content.Context
@@ -326,6 +327,21 @@ private fun PlayerContent(
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
         }
 
+        // Puffer-Diagnose (Einstellungen → Player): für ein Bildschirmfoto bei Pufferproblemen.
+        st.bufferDiag?.let { line ->
+            Text(
+                line,
+                color = Color.White,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 12.dp, end = 12.dp, top = 60.dp)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
         // Hinweise (Audiowechsel, Wiederverbindung …)
         val notice = st.notice ?: ui.toast
         if (notice != null) {
@@ -433,7 +449,7 @@ private fun PlayerContent(
                                         if (ui.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                                         "Favorit",
                                         { vm.toggleFavorite() },
-                                        tint = if (ui.isFavorite) Color(0xFFFFC857) else null,
+                                        tint = if (ui.isFavorite) Color(0xFFFFC857).ui else null,
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
@@ -450,7 +466,7 @@ private fun PlayerContent(
                                         if (castUi.casting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
                                         if (castUi.casting) "Übertragung beenden" else "Auf Fernseher übertragen",
                                         { castPicker = true },
-                                        tint = if (castUi.casting) Color(0xFFFFC857) else null,
+                                        tint = if (castUi.casting) Color(0xFFFFC857).ui else null,
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
@@ -474,7 +490,7 @@ private fun PlayerContent(
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     castError,
-                                    color = Color(0xFFFFC857),
+                                    color = Color(0xFFFFC857).ui,
                                     fontSize = 12.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -726,7 +742,7 @@ private fun CastBanner(deviceName: String?, connecting: Boolean, onOpen: () -> U
         if (connecting) {
             CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
         } else {
-            Icon(Icons.Rounded.CastConnected, null, tint = Color(0xFFFFC857), modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.CastConnected, null, tint = Color(0xFFFFC857).ui, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(10.dp))
         Text(
@@ -737,7 +753,7 @@ private fun CastBanner(deviceName: String?, connecting: Boolean, onOpen: () -> U
         )
         Text(
             "Stoppen",
-            color = Color(0xFFFF8A8A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            color = Color(0xFFFF8A8A).ui, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.pressable(onStop).padding(4.dp),
         )
     }

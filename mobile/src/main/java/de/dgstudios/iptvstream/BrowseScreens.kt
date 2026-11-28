@@ -1,5 +1,6 @@
 package de.dgstudios.iptvstream
 
+import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
 import de.dgstudios.iptvstream.core.ui.clampIndex
 
@@ -916,7 +917,7 @@ internal fun ChannelRow(
                 Icon(
                     if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     contentDescription = "Favorit",
-                    tint = if (fav) Color(0xFFFFC857) else s.onSurfaceDim,
+                    tint = if (fav) Color(0xFFFFC857).ui else s.onSurfaceDim,
                     modifier = if (fav) Modifier.popIn() else Modifier,
                 )
             }

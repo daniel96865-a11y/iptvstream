@@ -50,6 +50,10 @@ object SettingsSchema {
             "design", "Design",
             listOf(
                 ChoiceDef(
+                    "mono", "Schwarz-Weiß", onOff, "off",
+                    "Oberfläche nur in Schwarz, Weiß und Grau. Senderlogos, Poster und das Videobild bleiben farbig. Aus = Farbthema, Akzentfarbe und Hintergrund unten gelten wieder.",
+                ),
+                ChoiceDef(
                     "color_theme", "Farbthema",
                     listOf(
                         Option("glas", "Glas & Verlauf"),
@@ -149,6 +153,18 @@ object SettingsSchema {
                 ChoiceDef(
                     "live_format", "Live-Format",
                     listOf(Option("ts", "MPEG-TS (schnell)"), Option("m3u8", "HLS (kompatibel)")), "ts",
+                ),
+                ChoiceDef(
+                    "live_slow", "Live-Vorlauf aufbauen", onOff, "on",
+                    "Live-Sender laufen nach dem Start kaum merklich langsamer (97 %, bei unter 3 s Vorlauf 93 %, nie schneller als normal), bis genug Vorlauf da ist (etwa 6 / 10 / 15 s je nach Puffergröße, nach Hängern mehr). Der Start selbst bleibt unverändert. Ohne Wirkung bei Ton-Durchleitung an den AV-Receiver.",
+                ),
+                ChoiceDef(
+                    "buffer_diag", "Puffer-Diagnose einblenden", onOff, "off",
+                    "Zeigt oben im Bild: Puffer und Ziel, Tempo, Zulauf und Wiedergabe (1,00× = Echtzeit), Datenrate, wie oft der Puffer leer lief und neu verbunden wurde, Daten-Stillstand, Grund der letzten Neuverbindung und eines Decoder-Wechsels. Gilt ab dem nächsten Öffnen des Players.",
+                ),
+                ChoiceDef(
+                    "stall_reconnect", "Bei Abbruch oder Datenstillstand neu verbinden", onOff, "on",
+                    "Live-TS: Beendet der Anbieter die Verbindung oder kommen etwa 3 s lang keine Daten mehr, wird sofort eine neue Verbindung als nächstes Stück angeschlossen, während der restliche Puffer weiterläuft (kein Warten bis der Puffer leer ist). Der Start bleibt unverändert.",
                 ),
                 ChoiceDef(
                     "seamless", "Nahtlose Neuverbindung (Test)", onOff, "off",

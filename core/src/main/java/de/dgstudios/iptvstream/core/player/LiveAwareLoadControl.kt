@@ -20,6 +20,9 @@ class LiveAwareLoadControl(
     private val liveStartMs: Int,
     private val liveAfterRebufferMs: Int,
     private val isLive: () -> Boolean,
+    /** Live: Höchstpuffer und Byte-Grenze wie im [delegate]. 0 = Hysterese des Delegaten unverändert. */
+    private val liveMaxMs: Long = 0L,
+    private val targetBytes: Int = Int.MAX_VALUE,
 ) : LoadControl {
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
@@ -29,8 +32,20 @@ class LiveAwareLoadControl(
         return bufferedUs >= needMs * 1_000L
     }
 
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        delegate.shouldContinueLoading(parameters)
+    /**
+     * Media3 hört bei vollem Puffer auf zu lesen (teils bis der Mindestpuffer erreicht ist).
+     * Eine solche Pause lässt die Live-Verbindung ruhen; manche Anbieter beenden sie dann.
+     * Live deshalb zeitlich nie pausieren – [LiveReadPacer] liest bei vollem Puffer in Echtzeit
+     * weiter. Nur die Byte-Grenze bleibt (Speicher).
+     */
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        return continueLoading(
+            isLive = isLive(),
+            delegateWantsMore = delegate.shouldContinueLoading(parameters),
+            allocatedBytes = delegate.getAllocator(parameters.playerId).totalBytesAllocated,
+            targetBytes = targetBytes,
+        )
+    }
 
     override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
 
@@ -57,4 +72,24 @@ class LiveAwareLoadControl(
         mediaPeriodId: MediaSource.MediaPeriodId,
         bufferedDurationUs: Long,
     ): Boolean = delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+
+    companion object {
+        /** @deprecated nur noch als Abstand, ab dem [LiveReadPacer] drosselt. */
+        const val LIVE_RESUME_GAP_MS = LiveReadPacer.PACE_HEADROOM_MS
+
+        /**
+         * Live: weiterlesen, solange der Speicher es zulässt – unabhängig vom Zeitpuffer.
+         * Filme und Serien folgen dem Delegaten.
+         */
+        fun continueLoading(
+            isLive: Boolean,
+            delegateWantsMore: Boolean,
+            allocatedBytes: Int,
+            targetBytes: Int,
+        ): Boolean {
+            if (!isLive) return delegateWantsMore
+            if (allocatedBytes >= targetBytes) return false
+            return true
+        }
+    }
 }
