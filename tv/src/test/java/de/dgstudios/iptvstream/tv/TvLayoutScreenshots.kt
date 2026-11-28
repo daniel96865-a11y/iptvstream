@@ -20,9 +20,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,9 +59,16 @@ class TvLayoutScreenshots {
         maxPercentDifference = 1.0,
     )
 
+    private enum class ShotFocus { None, LiveTv, Mine }
+
     @Composable
-    private fun Home(margin: String) {
-        val settings = AppSettings(mapOf("tv_margin" to margin))
+    private fun Home(margin: String, shotFocus: ShotFocus = ShotFocus.None) {
+        val settings = AppSettings(
+            mapOf(
+                "tv_margin" to margin,
+                "animations" to if (shotFocus == ShotFocus.None) "on" else "off",
+            ),
+        )
         AppTheme(settings, isTv = true) {
             CompositionLocalProvider(LocalTvSafe provides tvSafeFor(margin)) {
                 AppBackground {
@@ -64,16 +77,28 @@ class TvLayoutScreenshots {
                     Box(Modifier.fillMaxSize().tvSafePadding()) {
                         Column(Modifier.fillMaxSize()) {
                             val req = remember { TvTab.entries.map { FocusRequester() } }
+                            val chips = remember { SourceBarFocus() }
+                            val input = LocalInputModeManager.current
+                            SideEffect { input.requestInputMode(InputMode.Keyboard) }
+                            fun applyFocus() {
+                                when (shotFocus) {
+                                    ShotFocus.LiveTv -> req[TvTab.LIVE.ordinal].requestFocus()
+                                    ShotFocus.Mine -> chips.mine.requestFocus()
+                                    ShotFocus.None -> Unit
+                                }
+                            }
+                            SideEffect { applyFocus() }
+                            LaunchedEffect(shotFocus) { applyFocus() }
                             TvTabBar(
                                 reserveEnd = 76.dp,
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).onGloballyPositioned { applyFocus() },
                                 tab = TvTab.LIVE,
                                 requesters = req,
                                 onTab = {},
                             )
                             Spacer(Modifier.height(10.dp))
                             TvSourceChips(
-                                hasProvider = true, freeOn = false, focus = remember { SourceBarFocus() },
+                                hasProvider = true, freeOn = false, focus = chips,
                                 onMine = {}, onFree = {}, onUp = {}, onDown = {},
                             )
                             Row(Modifier.fillMaxSize()) {
@@ -126,5 +151,15 @@ class TvLayoutScreenshots {
     @Test
     fun startseiteRandMaximal() {
         paparazzi.snapshot { Home("max") }
+    }
+
+    @Test
+    fun startseiteFokusLiveTv() {
+        paparazzi.snapshot { Home("normal", ShotFocus.LiveTv) }
+    }
+
+    @Test
+    fun startseiteFokusMeineSender() {
+        paparazzi.snapshot { Home("normal", ShotFocus.Mine) }
     }
 }

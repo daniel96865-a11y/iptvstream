@@ -20,6 +20,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 
 /** Fernbedienung im TV-Browser: Tasten aus allen Quellen bewegen den Zeiger, OK klickt bzw. öffnet die Tastatur. */
 @RunWith(RobolectricTestRunner::class)
@@ -47,6 +48,12 @@ class BrowserActivityKeysTest {
         a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, code, source = source))
         a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, code, source = source))
         ShadowLooper.idleMainLooper()
+    }
+
+    /** Pfeil hoch am oberen Rand springt nach 120 ms ohne Änderung in die Leiste. */
+    private fun goToAddressBar(a: BrowserActivity) {
+        repeat(30) { press(a, KeyEvent.KEYCODE_DPAD_UP) }
+        ShadowLooper.idleMainLooper(PageNav.EDGE_WAIT_MS + 80, TimeUnit.MILLISECONDS)
     }
 
     @Test
@@ -124,7 +131,7 @@ class BrowserActivityKeysTest {
     @Test
     fun upFromPageTopGoesToToolbarAndDownBack() {
         val a = launch()
-        repeat(30) { press(a, KeyEvent.KEYCODE_DPAD_UP) }
+        goToAddressBar(a)
         assertTrue(a.addressField().isFocused)
         val before = a.cursorPosition()
         press(a, KeyEvent.KEYCODE_DPAD_DOWN)
@@ -137,7 +144,7 @@ class BrowserActivityKeysTest {
     @Test
     fun closeButtonReachableAndClickableWithUpOnlyOk() {
         val a = launch()
-        repeat(30) { press(a, KeyEvent.KEYCODE_DPAD_UP) }
+        goToAddressBar(a)
         a.closeButton().requestFocus()
         a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, source = InputDevice.SOURCE_KEYBOARD))
         assertTrue(a.isFinishing)

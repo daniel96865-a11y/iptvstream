@@ -9,7 +9,7 @@ import android.view.KeyEvent
  * Keine Filterung nach InputDevice-Quelle. Reine Logik, ohne Gerät testbar.
  */
 object TvRemote {
-    enum class Cmd { NONE, UP, DOWN, LEFT, RIGHT, CLICK }
+    enum class Cmd { NONE, UP, DOWN, LEFT, RIGHT, CLICK, PAGE_UP, PAGE_DOWN }
 
     fun command(keyCode: Int): Cmd = when (keyCode) {
         KeyEvent.KEYCODE_DPAD_UP -> Cmd.UP
@@ -18,6 +18,8 @@ object TvRemote {
         KeyEvent.KEYCODE_DPAD_RIGHT -> Cmd.RIGHT
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_SELECT -> Cmd.CLICK
+        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_NAVIGATE_PREVIOUS -> Cmd.PAGE_UP
+        KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_NAVIGATE_NEXT -> Cmd.PAGE_DOWN
         else -> Cmd.NONE
     }
 

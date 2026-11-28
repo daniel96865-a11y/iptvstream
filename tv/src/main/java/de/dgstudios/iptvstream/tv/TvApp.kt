@@ -348,7 +348,7 @@ internal fun TvTabBar(
         // Reicht es trotzdem nicht (z. B. große Schrift), rollt die Leiste mit dem Fokus.
         val compactBrowser = maxWidth < 775.dp
         val noIcons = maxWidth < 710.dp
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier.then(Modifier.tvFocusRowPadding()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (t in TvTab.entries) {
                 TabButton(
                     t = t,

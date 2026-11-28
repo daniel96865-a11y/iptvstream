@@ -61,7 +61,7 @@ fun TvSearchScreen(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+        contentPadding = tvFocusContentPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "input") {
@@ -89,7 +89,7 @@ fun TvSearchScreen(
         if (res.movies.isNotEmpty()) {
             item(key = "h_movies") { SectionTitle("Filme") }
             item(key = "movies") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = tvFocusContentPadding()) {
                     items(res.movies, key = { it.streamId }) { m ->
                         SearchPoster(m.name, m.poster) { onMovie(m.streamId) }
                     }
@@ -99,7 +99,7 @@ fun TvSearchScreen(
         if (res.series.isNotEmpty()) {
             item(key = "h_series") { SectionTitle("Serien") }
             item(key = "series") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = tvFocusContentPadding()) {
                     items(res.series, key = { it.seriesId }) { se ->
                         SearchPoster(se.name, se.poster) { onSeries(se.seriesId) }
                     }

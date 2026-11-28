@@ -185,4 +185,27 @@ class CursorNavTest {
         val s = CursorNav.move(100f, 30f, 0, -1, 20f, 1000f, 600f, 40f, pageAtTop = true)
         assertEquals(CursorNav.Kind.TO_TOOLBAR, s.kind)
     }
+
+    @Test
+    fun scrollsHorizontallyAtEdges() {
+        val left = CursorNav.move(30f, 300f, -1, 0, 20f, 1000f, 600f, 40f, pageAtTop = true)
+        assertEquals(CursorNav.Kind.SCROLL, left.kind)
+        assertTrue(left.scrollDx < 0)
+        val right = CursorNav.move(970f, 300f, 1, 0, 20f, 1000f, 600f, 40f, pageAtTop = true)
+        assertEquals(CursorNav.Kind.SCROLL, right.kind)
+        assertTrue(right.scrollDx > 0)
+    }
+
+    @Test
+    fun staysAtEdgeWhileScrolling() {
+        val s = CursorNav.move(30f, 300f, -1, 0, 20f, 1000f, 600f, 40f, pageAtTop = false)
+        assertEquals(40f, s.x)
+    }
+
+    @Test
+    fun pageDeltaIsMostOfTheViewport() {
+        val d = CursorNav.pageDelta(600f)
+        assertTrue(d > 400)
+        assertTrue(d < 600)
+    }
 }

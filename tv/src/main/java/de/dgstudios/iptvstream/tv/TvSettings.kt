@@ -105,7 +105,7 @@ fun TvSettingsScreen(mainVm: MainViewModel, settings: AppSettings, entry: EntryH
         val section = sections[sectionIndex.coerceIn(0, sections.lastIndex)]
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight(),
-            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+            contentPadding = tvFocusContentPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (section.id == "general") {
@@ -261,7 +261,7 @@ fun TvProfilesScreen(mainVm: MainViewModel, onBack: () -> Unit, onEdit: (Long) -
             TvButton("Profil hinzufügen", { onEdit(0L) }, requester = addFocus)
         }
         Spacer(Modifier.height(16.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = tvFocusContentPadding()) {
             items(profiles, key = { it.id }) { p ->
                 val isActive = p.id == active.profile?.id
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -467,7 +467,7 @@ private fun TvFreeLanguagesDialog(form: ProfileFormState, onClose: () -> Unit) {
             LazyColumn(
                 Modifier.height(420.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(6.dp),
+                contentPadding = tvFocusContentPadding(),
             ) {
                 itemsIndexed(all, key = { _, l -> l.code }) { i, lang ->
                     val on = lang.code in selected

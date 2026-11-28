@@ -57,4 +57,12 @@ class TvRemoteTest {
         assertEquals(0, a.level(3_000, 0)) // Pause: wieder langsam
         assertEquals(5, a.level(3_100, 5)) // echte Wiederholung zählt auch
     }
+
+    @Test
+    fun pageAndChannelKeys() {
+        assertEquals(TvRemote.Cmd.PAGE_UP, TvRemote.command(KeyEvent.KEYCODE_PAGE_UP))
+        assertEquals(TvRemote.Cmd.PAGE_UP, TvRemote.command(KeyEvent.KEYCODE_CHANNEL_UP))
+        assertEquals(TvRemote.Cmd.PAGE_DOWN, TvRemote.command(KeyEvent.KEYCODE_PAGE_DOWN))
+        assertEquals(TvRemote.Cmd.PAGE_DOWN, TvRemote.command(KeyEvent.KEYCODE_CHANNEL_DOWN))
+    }
 }

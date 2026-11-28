@@ -23,7 +23,7 @@ class BrowserWebSettingsTest {
         assertTrue(s.javaScriptEnabled)
         assertTrue(s.domStorageEnabled)
         assertFalse(s.mediaPlaybackRequiresUserGesture)
-        assertFalse(s.javaScriptCanOpenWindowsAutomatically)
+        assertTrue(s.javaScriptCanOpenWindowsAutomatically)
         assertTrue(s.supportMultipleWindows())
         assertFalse(s.allowFileAccess)
         assertFalse(s.allowContentAccess)

@@ -215,7 +215,7 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         }
         line("Adresse oder Suchbegriff oben eingeben.\nGesucht wird über DuckDuckGo.", if (tv) 15f else 14f, 0xDDFFFFFF.toInt(), if (tv) 14 else 10)
         if (tv) {
-            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nZurück geht eine Seite zurück, Menü-Taste öffnet die Einstellungen.", 13f, 0x99FFFFFF.toInt(), 18)
+            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nKanal- oder Seitentasten blättern. Langer OK-Druck auf einem Link oder Bild öffnet ein Menü; sonst schaltet er den Zeiger aus. Seiten mit eigener D-Pad-Steuerung werden erkannt.\nZurück geht eine Seite zurück, Menü-Taste öffnet die Einstellungen.", 13f, 0x99FFFFFF.toInt(), 18)
         }
         startStatus.apply {
             gravity = Gravity.CENTER
@@ -260,7 +260,14 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         }
     }
 
+    fun tintBar(color: Int?) {
+        val c = PageNav.toolbarColor(color, BAR)
+        root.setBackgroundColor(c)
+        toolbar.setBackgroundColor(c)
+    }
+
     companion object {
+
         /** Schwarz-Weiß-Oberfläche (Einstellung „Schwarz-Weiß“); die Webseite selbst bleibt unverändert. */
         @Volatile var mono = false
         val BG get() = if (mono) 0xFF000000.toInt() else 0xFF0B1020.toInt()
@@ -293,18 +300,23 @@ class CursorView(ctx: Context) : View(ctx) {
     }
 
     fun moveTo(x: Float, y: Float) {
-        cx = x.coerceIn(0f, width.toFloat().coerceAtLeast(1f))
-        cy = y.coerceIn(0f, height.toFloat().coerceAtLeast(1f))
-        invalidate()
+        cx = x
+        cy = y
+        if (width > 0 && height > 0) {
+            cx = cx.coerceIn(0f, width.toFloat())
+            cy = cy.coerceIn(0f, height.toFloat())
+            invalidate()
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (cx < 0) {
             cx = w / 2f
             cy = h / 3f
+        } else if (w > 0 && h > 0) {
+            cx = cx.coerceIn(0f, w.toFloat())
+            cy = cy.coerceIn(0f, h.toFloat())
         }
-        cx = cx.coerceIn(0f, w.toFloat())
-        cy = cy.coerceIn(0f, h.toFloat())
     }
 
     override fun onDraw(c: Canvas) {

@@ -17,8 +17,9 @@ object BrowserWebSettings {
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
-            // Popups: nur nach einem Tipp und nur, wenn das Ziel keine Werbung ist (onCreateWindow).
-            javaScriptCanOpenWindowsAutomatically = false
+            // window.open / neues Fenster: die App fängt das ab (onCreateWindow / Seitenskript)
+            // und öffnet nur nach einem Tipp (isUserGesture), nie als System-Browser.
+            javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
             // http-Bilder, -Videos und -Streams (auch per Skript/XHR) auf https-Seiten erlauben.
             // Geprüft (Context7-Review 1.0.77): MIXED_CONTENT_COMPATIBILITY_MODE lässt nur passive

@@ -16,6 +16,13 @@ import androidx.compose.ui.unit.dp
  */
 data class TvSafe(val horizontal: Dp, val vertical: Dp)
 
+/** Extra-Innenabstand, damit Fokus-Rahmen (3 dp) und leichte Vergrößerung (4,5 %) nicht abgeschnitten werden. */
+val TvFocusHalo = 10.dp
+
+fun Modifier.tvFocusRowPadding(): Modifier = padding(TvFocusHalo)
+
+fun tvFocusContentPadding(): PaddingValues = PaddingValues(TvFocusHalo)
+
 val LocalTvSafe = staticCompositionLocalOf { TvSafe(48.dp, 27.dp) }
 
 /** Werte der Einstellung „tv_margin“. */

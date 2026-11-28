@@ -369,7 +369,7 @@ private fun <T> PosterBrowse(
                 columns = GridCells.Adaptive(138.dp),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(10.dp),
+                contentPadding = tvFocusContentPadding(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -662,7 +662,7 @@ fun TvSeriesDetail(onPlay: () -> Unit) {
                 item {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp),
+                        contentPadding = tvFocusContentPadding(),
                     ) {
                         items(d.seasons, key = { it.number }) { se ->
                             TvButton("Staffel ${se.number}", { vm.selectSeason(se.number) }, selected = se.number == season)
