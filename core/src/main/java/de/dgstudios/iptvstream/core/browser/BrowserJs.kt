@@ -718,6 +718,19 @@ function __dgScrollChain(start,dx,dy){
     mo.observe(document.documentElement, {subtree:true, childList:true, attributes:true, attributeFilter:['content','name','playsinline']});
     setTimeout(function(){ try{ mo.disconnect(); }catch(e){} }, 15000);
   } catch(e){}
+  try {
+    var lastY=0;
+    function report(){
+      try {
+        var d=document.scrollingElement||document.documentElement||document.body;
+        var y=(d && d.scrollTop) || window.pageYOffset || 0;
+        var b=bridge();
+        if(b && b.pageScroll) b.pageScroll(y|0, (y-lastY)|0);
+        lastY=y;
+      } catch(e){}
+    }
+    window.addEventListener('scroll', report, {capture:true, passive:true});
+  } catch(e){}
 })();
 """
 }

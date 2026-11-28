@@ -35,7 +35,7 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
 
     // Hintergrund = Leistenfarbe: so sieht der Bereich hinter Status- und Navigationsleiste ruhig aus.
     val root = FrameLayout(ctx).apply { setBackgroundColor(BAR) }
-    val content = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    val content = FrameLayout(ctx)
     val toolbar = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -96,6 +96,11 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         visibility = View.INVISIBLE
     }
     val webFrame = FrameLayout(ctx)
+    val barBox = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(BAR)
+        elevation = dp(8).toFloat()
+    }
     val startTitle = TextView(ctx)
     val startStatus = TextView(ctx)
     val startPage = buildStartPage()
@@ -121,10 +126,12 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         if (tv) toolbar.addView(badge, lp())
         toolbar.addView(blocked, lp())
         toolbar.addView(menu, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
+        barBox.addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        barBox.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
         webFrame.addView(startPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        content.addView(webFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Leiste als Overlay: Ein- und Ausblenden ändert die WebView-Größe nicht, die Seite springt nicht.
+        content.addView(webFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        content.addView(barBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         root.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(fullscreen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setBlocked(0)
@@ -215,7 +222,7 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         }
         line("Adresse oder Suchbegriff oben eingeben.\nGesucht wird über DuckDuckGo.", if (tv) 15f else 14f, 0xDDFFFFFF.toInt(), if (tv) 14 else 10)
         if (tv) {
-            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nKanal- oder Seitentasten blättern. Langer OK-Druck auf einem Link oder Bild öffnet ein Menü; sonst schaltet er den Zeiger aus. Seiten mit eigener D-Pad-Steuerung werden erkannt.\nZurück geht eine Seite zurück, Menü-Taste öffnet die Einstellungen.", 13f, 0x99FFFFFF.toInt(), 18)
+            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nKanal- oder Seitentasten blättern. Langer OK-Druck auf einem Link oder Bild öffnet ein Menü; sonst schaltet er den Zeiger aus. Seiten mit eigener D-Pad-Steuerung werden erkannt.\nZurück geht eine Seite zurück. Pfeil hoch ganz oben oder die Menü-Taste öffnen die Adressleiste; die Leiste blendet sich von allein aus.", 13f, 0x99FFFFFF.toInt(), 18)
         }
         startStatus.apply {
             gravity = Gravity.CENTER
@@ -264,6 +271,40 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         val c = PageNav.toolbarColor(color, BAR)
         root.setBackgroundColor(c)
         toolbar.setBackgroundColor(c)
+        barBox.setBackgroundColor(c)
+    }
+
+    /** Sichtbarkeit der Overlay-Leiste; [animate] schiebt sie weich, die Seite behält ihre Größe. */
+    var barVisible: Boolean = true
+        private set
+
+    fun setBarVisible(visible: Boolean, animate: Boolean = true) {
+        if (barVisible == visible && !animate) {
+            barBox.animate().cancel()
+            applyBarVisual(visible)
+            return
+        }
+        if (barVisible == visible && barBox.visibility == if (visible) View.VISIBLE else View.INVISIBLE) return
+        barVisible = visible
+        barBox.animate().cancel()
+        if (!animate || barBox.height <= 0) {
+            applyBarVisual(visible)
+            return
+        }
+        barBox.visibility = View.VISIBLE
+        val h = barBox.height.toFloat()
+        barBox.animate()
+            .translationY(if (visible) 0f else -h)
+            .alpha(if (visible) 1f else 0f)
+            .setDuration(ToolbarAutoHide.ANIM_MS)
+            .withEndAction { if (!barVisible) barBox.visibility = View.INVISIBLE }
+            .start()
+    }
+
+    private fun applyBarVisual(visible: Boolean) {
+        barBox.translationY = if (visible) 0f else -(barBox.height.toFloat().coerceAtLeast(0f))
+        barBox.alpha = if (visible) 1f else 0f
+        barBox.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     companion object {

@@ -1,0 +1,5 @@
+IPTVstream 1.0.79-cur2 (Testversion)
+
+TV-Browser: Pfeil hoch am oberen Rand der Seite öffnet zuverlässig die Adressleiste (auch wenn die Seite minimal zu scrollen scheint). Die Menü-Taste und Zurück bei versteckter Leiste führen ebenfalls dorthin; Pfeil runter geht wieder zur Seite und zum Zeiger.
+
+Die obere Leiste blendet sich auf TV und Handy von allein aus, damit die Seite den ganzen Bildschirm nutzen kann: beim Scrollen nach unten oder nach einigen Sekunden ohne Eingabe, solange der Zeiger nicht oben ist. Sie kommt wieder, wenn der Zeiger an den oberen Rand fährt, die Seite ganz oben ist, beim Laden, über die Menü-Taste oder mit Zurück (erstes Zurück blendet ein, das zweite geht in der Seite zurück). Die Seite springt dabei nicht. Unter den Browser-Einstellungen lässt sich „Leiste automatisch ausblenden“ abschalten (Standard: an).
