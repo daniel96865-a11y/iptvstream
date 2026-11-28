@@ -1,7 +1,7 @@
 {
-  "versionCode": 106,
-  "versionName": "1.0.78",
-  "apkUrl": "https://github.com/daniel96865-a11y/iptvstream/releases/download/v1.0.78/iptvstream-tv.apk",
-  "sha256": "5872fd79a19390ebc1117cbbb55abaa11274303bc3e638ffc234d751773e422e",
-  "changelog": "• IPTVstream 1.0.78\n• Der Player-Puffer und der Anschluss nach einer unterbrochenen Live-Verbindung laufen flüssiger: Die Sendung springt nicht auf schon Gesehenes zurück, der Puffer bleibt beim Anschluss voll, und bei einer neuen Zeitachse bleibt derselbe Decoder. Live-TS wird gleichmäßig weitergelesen, damit die Verbindung nicht durch lange Lesepausen endet.\n• Unter Einstellungen → Design gibt es optional den Schwarz-Weiß-Modus (Standard: aus). Logos und Poster bleiben farbig."
+  "versionCode": 109,
+  "versionName": "1.0.79",
+  "apkUrl": "https://github.com/daniel96865-a11y/iptvstream/releases/download/v1.0.79/iptvstream-tv.apk",
+  "sha256": "ded97dd23e8e82009a84512f07433e9810568272916a177b5e60065187dc7e02",
+  "changelog": "• IPTVstream 1.0.79\n• Auf dem TV werden Fokusrahmen und Pillen (zum Beispiel „Live TV“ und „Meine Sender“) links nicht mehr abgeschnitten.\n• Im Browser (Beta) bewegt die Fernbedienung einen eigenen Mauszeiger. Neue Tabs, Zurück im Verlauf, Vollbild-Video und ein Kontextmenü bei langem OK auf Link oder Bild funktionieren direkter; Seiten mit eigener D-Pad-Steuerung werden erkannt. Die obere Leiste blendet sich von allein aus und kommt wieder, wenn der Zeiger oben ist, die Seite ganz oben ist, beim Laden, über die Menü-Taste oder mit Zurück."
 }
