@@ -1,4 +1,5 @@
 package de.dgstudios.iptvstream
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.AccentBar
@@ -159,7 +160,13 @@ fun ScreenHeader(title: String, subtitle: String? = null) {
 }
 
 @Composable
-fun EmptyState(title: String, message: String? = null, busy: Boolean = false) {
+fun EmptyState(
+    title: String,
+    message: String? = null,
+    busy: Boolean = false,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     val s = LocalAppStyle.current
     Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -172,11 +179,25 @@ fun EmptyState(title: String, message: String? = null, busy: Boolean = false) {
                 Spacer(Modifier.height(6.dp))
                 Text(message, color = s.onSurfaceDim, fontSize = 14.sp)
             }
+            if (action != null && onAction != null) {
+                Spacer(Modifier.height(16.dp))
+                PrimaryButton(action, modifier = Modifier.fillMaxWidth(0.85f), onClick = onAction)
+            }
         }
     }
 }
 
 /** Zeigt Lade-/EPG-Fortschritt und Fehler der Synchronisierung. */
+@Composable
+fun AccessNeededEmpty(onAddAccess: () -> Unit) {
+    EmptyState(
+        title = Onboarding.EMPTY_TITLE,
+        message = Onboarding.EMPTY_MESSAGE,
+        action = Onboarding.ADD_ACCESS,
+        onAction = onAddAccess,
+    )
+}
+
 @Composable
 fun SyncBanner(sync: SyncState, epg: EpgState, onRetry: () -> Unit) {
     val s = LocalAppStyle.current

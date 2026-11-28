@@ -1,6 +1,7 @@
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 
 package de.dgstudios.iptvstream
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import kotlinx.coroutines.flow.flatMapLatest
@@ -202,11 +203,13 @@ fun MobileApp(mainVm: MainViewModel = viewModel()) {
                 composable("home") {
                     HomeScreen(
                         mainVm = mainVm,
+                        loaded = active.loaded,
                         profile = active.profile,
                         onPlay = { nav.navigate("player") },
                         onMovie = { nav.navigate("movie/$it") },
                         onSeries = { nav.navigate("series/$it") },
                         onProfiles = { nav.navigate("profiles") },
+                        onAddAccess = { nav.navigate("profile_edit/0") },
                     )
                 }
                 composable("movie/{id}") {
@@ -246,17 +249,26 @@ fun MobileApp(mainVm: MainViewModel = viewModel()) {
 @Composable
 private fun HomeScreen(
     mainVm: MainViewModel,
+    loaded: Boolean,
     profile: ProfileEntity?,
     onPlay: () -> Unit,
     onMovie: (String) -> Unit,
     onSeries: (String) -> Unit,
     onProfiles: () -> Unit,
+    onAddAccess: () -> Unit,
 ) {
     val settings by mainVm.settings.collectAsStateWithLifecycle()
     val s = settings ?: AppSettings()
 
-    if (profile == null) {
-        ProfileFormScreen(mainVm = mainVm, profileId = 0L, first = true, onDone = {})
+    if (!loaded) return
+    if (Onboarding.shouldShow(true, s.onboardingDone)) {
+        ProfileFormScreen(
+            mainVm = mainVm,
+            profileId = 0L,
+            first = true,
+            onDone = {},
+            onSkip = { mainVm.continueWithoutAccess() },
+        )
         return
     }
 
@@ -266,6 +278,8 @@ private fun HomeScreen(
     val searchVm: SearchViewModel = viewModel()
     val sync by mainVm.sync.collectAsStateWithLifecycle()
     val epg by mainVm.epg.collectAsStateWithLifecycle()
+    val profiles by mainVm.profiles.collectAsStateWithLifecycle()
+    val needsAccess = !Onboarding.hasProvider(profiles)
 
     var tab by rememberSaveable { mutableStateOf(Tab.LIVE) }
     val barVisible = remember { mutableStateOf(true) }
@@ -302,11 +316,11 @@ private fun HomeScreen(
                     label = "tab",
                 ) { t ->
                     when (t) {
-                        Tab.LIVE -> LiveScreen(liveVm, mainVm, s, bottomPad, onPlay, onSearch = { tab = Tab.SEARCH }, topBarVisible = barVisible.value)
-                        Tab.MOVIES -> MoviesScreen(moviesVm, s, bottomPad, onMovie)
-                        Tab.SERIES -> SeriesScreen(seriesVm, s, bottomPad, onSeries)
+                        Tab.LIVE -> LiveScreen(liveVm, mainVm, s, bottomPad, onPlay, onSearch = { tab = Tab.SEARCH }, topBarVisible = barVisible.value, onAddAccess = onAddAccess)
+                        Tab.MOVIES -> MoviesScreen(moviesVm, s, bottomPad, onMovie, needsAccess = needsAccess, onAddAccess = onAddAccess)
+                        Tab.SERIES -> SeriesScreen(seriesVm, s, bottomPad, onSeries, needsAccess = needsAccess, onAddAccess = onAddAccess)
                         Tab.SEARCH -> SearchScreen(searchVm, s, bottomPad, onPlay, onMovie, onSeries)
-                        Tab.SETTINGS -> SettingsScreen(mainVm, s, bottomPad, onProfiles)
+                        Tab.SETTINGS -> SettingsScreen(mainVm, s, bottomPad, onProfiles, onAddAccess = onAddAccess)
                         Tab.BROWSER -> Unit
                     }
                 }

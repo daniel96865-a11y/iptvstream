@@ -1,4 +1,5 @@
 package de.dgstudios.iptvstream
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.AccentBar
@@ -88,12 +89,14 @@ import de.dgstudios.iptvstream.core.ui.formatClock
 import de.dgstudios.iptvstream.core.vm.MainViewModel
 
 @Composable
-fun SettingsScreen(mainVm: MainViewModel, settings: AppSettings, bottomPad: Dp, onProfiles: () -> Unit) {
+fun SettingsScreen(mainVm: MainViewModel, settings: AppSettings, bottomPad: Dp, onProfiles: () -> Unit, onAddAccess: () -> Unit = onProfiles) {
     val s = LocalAppStyle.current
     val context = LocalContext.current
     val active by mainVm.active.collectAsStateWithLifecycle()
     val epg by mainVm.epg.collectAsStateWithLifecycle()
     val profile = active.profile
+    val profiles by mainVm.profiles.collectAsStateWithLifecycle()
+    val hasProvider = Onboarding.hasProvider(profiles)
     // Untere Leiste (Höhe + Abstand) plus System-Navigationsleiste, damit die letzte Karte
     // vollständig über die Leiste gescrollt werden kann.
     val sysNav = androidx.compose.foundation.layout.WindowInsets.navigationBars
@@ -108,6 +111,33 @@ fun SettingsScreen(mainVm: MainViewModel, settings: AppSettings, bottomPad: Dp, 
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ScreenHeader("Einstellungen") }
+        if (!hasProvider) {
+            item(key = "add_access") {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .glass(RoundedCornerShape(20.dp), strong = true)
+                        .pressable(onAddAccess)
+                        .padding(16.dp),
+                ) {
+                    Text(Onboarding.EMPTY_TITLE, color = s.onSurface, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Hinterlege deinen IPTV-Anbieter für Live-TV, Filme, Serien und den Programmführer. Freie Sender und den Browser kannst du ohne Zugang nutzen.",
+                        color = s.onSurfaceDim, fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(Onboarding.ADD_ACCESS, color = s.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            item(key = "epg_hint") {
+                Text(
+                    "Der Programmführer deines Anbieters erscheint, sobald ein Zugang hinterlegt ist. Den öffentlichen EPG für Freie Sender kannst du weiterhin aktualisieren.",
+                    color = s.onSurfaceDim, fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+        }
         if (profile != null) {
             item(key = "profile") {
                 Column(
@@ -441,7 +471,7 @@ fun ProfilesScreen(mainVm: MainViewModel, onBack: () -> Unit, onEdit: (Long) -> 
 }
 
 @Composable
-fun ProfileFormScreen(mainVm: MainViewModel, profileId: Long, first: Boolean, onDone: () -> Unit) {
+fun ProfileFormScreen(mainVm: MainViewModel, profileId: Long, first: Boolean, onDone: () -> Unit, onSkip: (() -> Unit)? = null) {
     val s = LocalAppStyle.current
     val profiles by mainVm.profiles.collectAsStateWithLifecycle()
     val initial = profiles.firstOrNull { it.id == profileId }
@@ -479,9 +509,12 @@ fun ProfileFormScreen(mainVm: MainViewModel, profileId: Long, first: Boolean, on
             Spacer(Modifier.height(24.dp))
             Text("Willkommen", color = s.onSurface, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Verbinde deinen IPTV-Anbieter oder nimm „Freie Sender“ ohne Anbieter. Nach der Anmeldung werden Sender, Filme und Serien automatisch geladen.",
+                Onboarding.WELCOME_BODY,
                 color = s.onSurfaceDim, fontSize = 14.sp,
             )
+            if (onSkip != null) {
+                SecondaryButton(Onboarding.SKIP, onSkip, modifier = Modifier.fillMaxWidth())
+            }
             Spacer(Modifier.height(8.dp))
         }
 

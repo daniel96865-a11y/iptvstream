@@ -1,4 +1,5 @@
 package de.dgstudios.iptvstream.tv
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.AccentBar
@@ -62,7 +63,7 @@ import de.dgstudios.iptvstream.core.update.installedVersionName
 import de.dgstudios.iptvstream.core.vm.MainViewModel
 
 @Composable
-fun TvSettingsScreen(mainVm: MainViewModel, settings: AppSettings, entry: EntryHandle, onProfiles: () -> Unit) {
+fun TvSettingsScreen(mainVm: MainViewModel, settings: AppSettings, entry: EntryHandle, onProfiles: () -> Unit, onAddAccess: () -> Unit = onProfiles) {
     val s = LocalAppStyle.current
     val context = LocalContext.current
     val active by mainVm.active.collectAsStateWithLifecycle()
@@ -111,13 +112,22 @@ fun TvSettingsScreen(mainVm: MainViewModel, settings: AppSettings, entry: EntryH
             if (section.id == "general") {
                 item(key = "profile_info") {
                     val p = active.profile
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                    val profiles by mainVm.profiles.collectAsStateWithLifecycle()
+                    val hasProvider = Onboarding.hasProvider(profiles)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Aktives Profil", color = s.onSurfaceDim, fontSize = 14.sp)
                         Text(p?.name ?: "–", color = s.onSurface, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         if (p != null) {
                             val sync = if (p.lastSync > 0) formatDate(p.lastSync) else "noch nicht geladen"
                             val epgT = if (p.lastEpgSync > 0) formatDate(p.lastEpgSync) else "noch nicht geladen"
                             Text("Inhalte: $sync  ·  EPG: $epgT", color = s.onSurfaceDim, fontSize = 14.sp)
+                        }
+                        if (!hasProvider) {
+                            Text(
+                                "Der Programmführer deines Anbieters erscheint, sobald ein Zugang hinterlegt ist. Den öffentlichen EPG für Freie Sender kannst du weiterhin aktualisieren.",
+                                color = s.onSurfaceDim, fontSize = 15.sp,
+                            )
+                            TvButton(Onboarding.ADD_ACCESS, onAddAccess)
                         }
                     }
                 }
@@ -304,7 +314,7 @@ fun TvProfilesScreen(mainVm: MainViewModel, onBack: () -> Unit, onEdit: (Long) -
 }
 
 @Composable
-fun TvProfileForm(mainVm: MainViewModel, profileId: Long, first: Boolean, onDone: () -> Unit) {
+fun TvProfileForm(mainVm: MainViewModel, profileId: Long, first: Boolean, onDone: () -> Unit, onSkip: (() -> Unit)? = null) {
     val s = LocalAppStyle.current
     val profiles by mainVm.profiles.collectAsStateWithLifecycle()
     val initial = profiles.firstOrNull { it.id == profileId }
@@ -347,9 +357,13 @@ fun TvProfileForm(mainVm: MainViewModel, profileId: Long, first: Boolean, onDone
         if (first) {
             Text("Willkommen", color = s.onSurface, fontSize = 36.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Verbinde deinen IPTV-Anbieter oder nimm „Freie Sender“ ohne Anbieter. Nach der Anmeldung werden Sender, Filme und Serien automatisch geladen.",
+                Onboarding.WELCOME_BODY,
                 color = s.onSurfaceDim, fontSize = 17.sp,
             )
+            if (onSkip != null) {
+                // Oben in der Fokus-Reihenfolge, aber nicht der erste Fokus (der bleibt auf „Mit Handy übertragen“).
+                TvButton(Onboarding.SKIP, onSkip)
+            }
         } else {
             TvTitle(if (form.isEdit) "Profil bearbeiten" else "Neues Profil")
         }

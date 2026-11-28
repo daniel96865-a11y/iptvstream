@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package de.dgstudios.iptvstream.tv
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
@@ -388,13 +389,10 @@ private fun TvLiveSourceBar(
     onUp: () -> Unit,
     onDown: () -> Unit,
 ) {
-    val active by mainVm.active.collectAsStateWithLifecycle()
-    val profiles by mainVm.profiles.collectAsStateWithLifecycle()
-    val freeOn = active.profile?.type == de.dgstudios.iptvstream.core.data.db.ProfileType.FREE
-    val hasProvider = profiles.any { it.type != de.dgstudios.iptvstream.core.data.db.ProfileType.FREE }
+    val preferProvider by mainVm.preferProviderLive.collectAsStateWithLifecycle()
     TvSourceChips(
-        hasProvider = hasProvider,
-        freeOn = freeOn,
+        hasProvider = true,
+        freeOn = !preferProvider,
         focus = focus,
         onMine = { mainVm.switchLiveSource(false) },
         onFree = { mainVm.switchLiveSource(true) },
@@ -426,21 +424,19 @@ internal fun TvSourceChips(
         Modifier.tvFocusRowPadding(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (hasProvider) {
-            TvButton(
-                "Meine Sender", onMine,
-                modifier = upDown.focusProperties {
-                    right = focus.free
-                    left = FocusRequester.Cancel
-                },
-                requester = focus.mine,
-                selected = !freeOn,
-            )
-        }
+        TvButton(
+            "Meine Sender", onMine,
+            modifier = upDown.focusProperties {
+                right = focus.free
+                left = FocusRequester.Cancel
+            },
+            requester = focus.mine,
+            selected = !freeOn,
+        )
         TvButton(
             "Freie Sender", onFree,
             modifier = upDown.focusProperties {
-                left = if (hasProvider) focus.mine else FocusRequester.Cancel
+                left = focus.mine
                 right = FocusRequester.Cancel
             },
             requester = focus.free,
@@ -477,6 +473,7 @@ fun TvLiveScreen(
     first: FirstFocus,
     onPlay: () -> Unit,
     onEscapeUp: () -> Unit,
+    onAddAccess: () -> Unit = {},
 ) {
     val cats by vm.categories.collectAsStateWithLifecycle()
     val selected by vm.selectedCategory.collectAsStateWithLifecycle()
@@ -518,13 +515,17 @@ fun TvLiveScreen(
     val escapeRef = rememberUpdatedState(onEscapeUp)
     val sourceFocus = remember { SourceBarFocus() }
     val activeNow by mainVm.active.collectAsStateWithLifecycle()
-    val freeOnRef = rememberUpdatedState(activeNow.profile?.type == de.dgstudios.iptvstream.core.data.db.ProfileType.FREE)
+    val preferProviderNow by mainVm.preferProviderLive.collectAsStateWithLifecycle()
     val profilesNow by mainVm.profiles.collectAsStateWithLifecycle()
-    val hasProviderRef = rememberUpdatedState(profilesNow.any { it.type != de.dgstudios.iptvstream.core.data.db.ProfileType.FREE })
+    val needsAccess = preferProviderNow && !Onboarding.hasProvider(profilesNow)
+    val needsAccessRef = rememberUpdatedState(needsAccess)
+    val accessBtn = remember { FocusRequester() }
+    val freeOnRef = rememberUpdatedState(!preferProviderNow)
+    val hasProviderRef = rememberUpdatedState(Onboarding.hasProvider(profilesNow))
 
     /** Fokus auf den gewählten Quellen-Chip. false, wenn die Leiste (noch) nicht da ist. */
     fun focusSourceBar(): Boolean {
-        val target = if (freeOnRef.value || !hasProviderRef.value) sourceFocus.free else sourceFocus.mine
+        val target = if (freeOnRef.value) sourceFocus.free else sourceFocus.mine
         return try {
             target.requestFocus()
         } catch (_: IllegalStateException) {
@@ -630,6 +631,14 @@ fun TvLiveScreen(
 
     fun enterFromTab() {
         first.pending = false
+        if (needsAccessRef.value) {
+            try {
+                accessBtn.requestFocus()
+            } catch (_: IllegalStateException) {
+                onEscapeUp()
+            }
+            return
+        }
         move.launch(scope) {
             if (!drawer && (railOpen || itemsRef.value.isEmpty())) focusCategoryNow() else focusChannelsNow()
         }
@@ -762,6 +771,10 @@ fun TvLiveScreen(
 
     @Composable
     fun LiveChannels() {
+        if (needsAccess) {
+            TvAccessNeeded(onAddAccess, accessBtn)
+            return
+        }
         if (items.isEmpty()) {
             when (selected) {
                 Cat.FAV -> TvEmpty("Noch keine Favoriten", "Sender lange drücken (oder Menü-Taste) und zu Favoriten hinzufügen.")

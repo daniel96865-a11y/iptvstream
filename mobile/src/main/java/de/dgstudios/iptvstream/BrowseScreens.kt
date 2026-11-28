@@ -1,4 +1,5 @@
 package de.dgstudios.iptvstream
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
@@ -574,20 +575,17 @@ internal fun LiveTopBar(recent: List<ChannelEntity>, onSearch: () -> Unit, onPla
 /** Ein Tipp wechselt zwischen Anbieter-Profil und Freien Sendern. */
 @Composable
 internal fun LiveSourceSwitcher(mainVm: MainViewModel) {
-    val active by mainVm.active.collectAsStateWithLifecycle()
     val profiles by mainVm.profiles.collectAsStateWithLifecycle()
-    val hasProvider = profiles.any { it.type != de.dgstudios.iptvstream.core.data.db.ProfileType.FREE }
+    val preferProvider by mainVm.preferProviderLive.collectAsStateWithLifecycle()
     val hasFree = profiles.any { it.type == de.dgstudios.iptvstream.core.data.db.ProfileType.FREE }
-    if (!hasProvider && !hasFree) return
-    val freeOn = active.profile?.type == de.dgstudios.iptvstream.core.data.db.ProfileType.FREE
+    val hasProvider = Onboarding.hasProvider(profiles)
+    if (!hasProvider && !hasFree && !preferProvider) return
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (hasProvider) {
-            GlassChip("Meine Sender", !freeOn) { mainVm.switchLiveSource(false) }
-        }
-        GlassChip("Freie Sender", freeOn) { mainVm.switchLiveSource(true) }
+        GlassChip("Meine Sender", preferProvider) { mainVm.switchLiveSource(false) }
+        GlassChip("Freie Sender", !preferProvider) { mainVm.switchLiveSource(true) }
     }
 }
 
@@ -600,6 +598,7 @@ fun LiveScreen(
     onPlay: () -> Unit,
     onSearch: () -> Unit = {},
     topBarVisible: Boolean = true,
+    onAddAccess: () -> Unit = {},
 ) {
     val recent by vm.recent.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
@@ -650,6 +649,12 @@ fun LiveScreen(
             )
         }
         LiveSourceSwitcher(mainVm)
+        val profiles by mainVm.profiles.collectAsStateWithLifecycle()
+        val preferProvider by mainVm.preferProviderLive.collectAsStateWithLifecycle()
+        if (preferProvider && !Onboarding.hasProvider(profiles)) {
+            AccessNeededEmpty(onAddAccess)
+            return@Column
+        }
         // Suche + „Weiterschauen“ klappen beim Runterscrollen ein und beim Hochscrollen wieder aus (wie die untere Leiste).
         // Suche + „Weiterschauen“ klappen beim Runterscrollen fingergenau ein und beim Hochscrollen wieder aus.
         // Die Leiste verbraucht dabei den Scrollweg selbst, so springt die Liste nicht mehr.
@@ -928,7 +933,14 @@ internal fun ChannelRow(
 // ---------------------------------------------------------------------- Filme & Serien
 
 @Composable
-fun MoviesScreen(vm: MoviesViewModel, settings: AppSettings, bottomPad: Dp, onOpen: (String) -> Unit) {
+fun MoviesScreen(
+    vm: MoviesViewModel,
+    settings: AppSettings,
+    bottomPad: Dp,
+    onOpen: (String) -> Unit,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
+) {
     PosterBrowse(
         title = "Filme",
         vm = vm,
@@ -939,11 +951,20 @@ fun MoviesScreen(vm: MoviesViewModel, settings: AppSettings, bottomPad: Dp, onOp
         image = { it.poster },
         rating = { it.rating },
         onOpen = onOpen,
+        needsAccess = needsAccess,
+        onAddAccess = onAddAccess,
     )
 }
 
 @Composable
-fun SeriesScreen(vm: SeriesViewModel, settings: AppSettings, bottomPad: Dp, onOpen: (String) -> Unit) {
+fun SeriesScreen(
+    vm: SeriesViewModel,
+    settings: AppSettings,
+    bottomPad: Dp,
+    onOpen: (String) -> Unit,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
+) {
     PosterBrowse(
         title = "Serien",
         vm = vm,
@@ -954,6 +975,8 @@ fun SeriesScreen(vm: SeriesViewModel, settings: AppSettings, bottomPad: Dp, onOp
         image = { it.poster },
         rating = { it.rating },
         onOpen = onOpen,
+        needsAccess = needsAccess,
+        onAddAccess = onAddAccess,
     )
 }
 
@@ -968,6 +991,8 @@ private fun <T> PosterBrowse(
     image: (T) -> String?,
     rating: (T) -> Double,
     onOpen: (String) -> Unit,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
 ) {
     val categories by vm.categories.collectAsStateWithLifecycle()
     val selected by vm.selectedCategory.collectAsStateWithLifecycle()
@@ -977,6 +1002,10 @@ private fun <T> PosterBrowse(
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title, if (items.isNotEmpty()) "${items.size} Titel" else null)
+        if (needsAccess) {
+            AccessNeededEmpty(onAddAccess)
+            return@Column
+        }
         CategoryPicker(
             categories,
             selected,

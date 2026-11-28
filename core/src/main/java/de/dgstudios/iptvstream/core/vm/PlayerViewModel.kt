@@ -85,9 +85,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val size: Int get() = if (isLive) channels.size else vodItems.size
 
-    private fun itemAt(i: Int): PlayItem {
-        val p = profile!!
-        return if (isLive) repo.liveItem(p, channels[i], settings.liveFormat) else vodItems[i]
+    private fun itemAt(i: Int): PlayItem? {
+        val p = profile ?: return null
+        return if (isLive) {
+            val ch = channels.getOrNull(i) ?: return null
+            repo.liveItem(p, ch, settings.liveFormat)
+        } else vodItems.getOrNull(i)
     }
 
     private suspend fun start() {
@@ -173,7 +176,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val ctrl = _controller.value ?: return
         if (i !in 0 until size) return
         index = i
-        val item = itemAt(i)
+        val item = itemAt(i) ?: return
         val archive = isLive && (channels.getOrNull(i)?.archiveDays ?: 0) > 0
         var startMs = 0L
         if (item.kind != PlayKind.LIVE && !fromStart) {
@@ -335,7 +338,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun onEnded() {
         val item = _ui.value.item ?: return
         if (item.kind != PlayKind.EPISODE || index >= size - 1) return
-        val nextItem = itemAt(index + 1)
+        val nextItem = itemAt(index + 1) ?: return
         autoNextJob?.cancel()
         autoNextJob = viewModelScope.launch {
             for (s in 8 downTo 1) {
