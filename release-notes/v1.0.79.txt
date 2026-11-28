@@ -1,0 +1,5 @@
+IPTVstream 1.0.79
+
+Auf dem TV werden Fokusrahmen und Pillen (zum Beispiel „Live TV“ und „Meine Sender“) links nicht mehr abgeschnitten.
+
+Im Browser (Beta) bewegt die Fernbedienung einen eigenen Mauszeiger. Neue Tabs, Zurück im Verlauf, Vollbild-Video und ein Kontextmenü bei langem OK auf Link oder Bild funktionieren direkter; Seiten mit eigener D-Pad-Steuerung werden erkannt. Die obere Leiste blendet sich von allein aus und kommt wieder, wenn der Zeiger oben ist, die Seite ganz oben ist, beim Laden, über die Menü-Taste oder mit Zurück.
