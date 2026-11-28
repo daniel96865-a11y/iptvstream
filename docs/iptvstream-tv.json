@@ -1,7 +1,7 @@
 {
-  "versionCode": 111,
-  "versionName": "1.0.80",
-  "apkUrl": "https://github.com/daniel96865-a11y/iptvstream/releases/download/v1.0.80/iptvstream-tv.apk",
-  "sha256": "ac8e3b0944bdd0d0fead641747d47cdfcd56e386bf37023cacc1c568269fa0fb",
-  "changelog": "• IPTVstream 1.0.80\n• Beim ersten Start kannst du die Anmeldung überspringen: Auf Handy und Fernseher gibt es den Knopf „Ohne Zugang weiter“. Ohne Xtream-Codes oder M3U stehen dir sofort die Freien Sender und der Browser (Beta) zur Verfügung. Beim nächsten Start bleibt die App in der Übersicht und zwingt dich nicht erneut zur Anmeldung.\n• Bereiche, die einen Anbieter brauchen (Live-TV „Meine Sender“, Filme, Serien und der Programmführer des Anbieters), zeigen einen freundlichen leeren Zustand mit dem Knopf „Zugang hinzufügen“. In den Einstellungen kannst du jederzeit einen Zugang hinterlegen.\n• Am Fernseher liegt der Überspringen-Knopf oben im Anmeldebildschirm; der erste Fokus bleibt auf „Mit Handy übertragen“, mit Pfeil hoch erreichst du „Ohne Zugang weiter“."
+  "versionCode": 116,
+  "versionName": "1.0.81",
+  "apkUrl": "https://github.com/daniel96865-a11y/iptvstream/releases/download/v1.0.81/iptvstream-tv.apk",
+  "sha256": "2d5a74cf2aaac82ad595d717740a1c6e8971d69b939114a7d759d691fb850952",
+  "changelog": "• IPTVstream 1.0.81\n• Im Browser (Beta) auf dem Fernseher bleibt die Adressleiste auf einer Seite versteckt. Sie erscheint, wenn du Pfeil hoch etwa 800 ms gedrückt hältst — mit oder ohne Zeiger und auch auf Seiten mit eigener D-Pad-Steuerung — oder die Menü-Taste drückst. Der Fokus liegt dann direkt im Adressfeld. Kurzes Drücken steuert weiter. Verlässt der Fokus die Leiste (Pfeil runter oder Zurück), verschwindet sie sofort.\n• Beim ersten Öffnen auf dem Fernseher erscheint eine Tastenübersicht, die du mit OK schließt. Du kannst sie über das Browser-Menü „Tasten-Hilfe“ und in den Einstellungen wieder öffnen.\n• Am Handy gibt es diese Übersicht nicht. Die Adressleiste bleibt auf einer geöffneten Seite ausgeblendet, auch beim Laden und normalen Scrollen. Sie erscheint erst, wenn die Seite bereits ganz oben steht und du noch einmal nach unten ziehst, oder per Wischgeste vom oberen Rand. Die Startseite zeigt die Leiste weiter. Sobald du wieder in die Seite scrollst oder sie verlässt, verschwindet sie."
 }
