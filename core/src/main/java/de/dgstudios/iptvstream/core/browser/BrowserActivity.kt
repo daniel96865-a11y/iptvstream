@@ -534,13 +534,7 @@ class BrowserActivity : ComponentActivity() {
             }
             val go = actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE ||
                 (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)
-            if (go) {
-                val target = BrowserUrl.target(ui.address.text.toString())
-                if (target != null) {
-                    pendingFallback = target.fallback?.let { target.url to it }
-                    open(target.url)
-                }
-            }
+            if (go) submitAddress()
             go
         }
         updateNav()
@@ -551,6 +545,11 @@ class BrowserActivity : ComponentActivity() {
         ui.startPage.visibility = View.GONE
         web.loadUrl(url)
         toolbarMode = false
+        setWebTakesFocus(true)
+        if (tv) {
+            cancelIdleHide()
+            ui.setBarVisible(false, animate = false)
+        }
         web.requestFocus()
     }
 
@@ -965,6 +964,8 @@ class BrowserActivity : ComponentActivity() {
                     }
                     if (act) {
                         when {
+                            focused === ui.address && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) ->
+                                submitAddress()
                             focused === ui.address || !inToolbar -> openAddressInput()
                             else -> focused!!.performClick()
                         }
@@ -981,18 +982,20 @@ class BrowserActivity : ComponentActivity() {
                 if (act) enterToolbar()
                 return true
             }
-            // Pfeil nur als „losgelassen“ angekommen: Fokus selbst weitergeben (sonst macht das System es beim Drücken).
-            if (act && !down) {
+            // Pfeile selbst weitergeben, nicht dem System überlassen: currentFocus kann fehlen,
+            // und die WebView darf den Fokus nicht aus der Leiste ziehen.
+            if (act && cmd != TvRemote.Cmd.CLICK) {
                 val dir = when (cmd) {
                     TvRemote.Cmd.LEFT -> View.FOCUS_LEFT
                     TvRemote.Cmd.RIGHT -> View.FOCUS_RIGHT
                     TvRemote.Cmd.UP -> View.FOCUS_UP
                     else -> View.FOCUS_DOWN
                 }
-                focused?.focusSearch(dir)?.requestFocus()
+                val next = focused?.focusSearch(dir)
+                if (next != null && isInToolbar(next)) next.requestFocus()
                 return true
             }
-            return false
+            return true
         }
 
         // Zeiger-Modus: Seite ist offen und der Fokus liegt nicht in der Leiste.
@@ -1041,6 +1044,8 @@ class BrowserActivity : ComponentActivity() {
             enterToolbar()
             return
         }
+        // TV: während einer Seite bleibt die Leiste versteckt, bis Menü oder langes Pfeil hoch sie öffnen.
+        if (tv && ui.startPage.visibility != View.VISIBLE) return
         cancelIdleHide()
         ui.setBarVisible(true, animate = true)
         if (canAutoHide()) scheduleIdleHide()
@@ -1064,6 +1069,8 @@ class BrowserActivity : ComponentActivity() {
 
     private fun onUserInput() {
         if (ui.startPage.visibility == View.VISIBLE || customView != null || pageFullscreen) return
+        // TV: Zeiger am Rand, Scrollen oder Eingabe blenden die Leiste nicht mehr ein.
+        if (tv) return
         if (!prefs.autoHideBar) {
             ui.setBarVisible(true, animate = false)
             return
@@ -1120,6 +1127,8 @@ class BrowserActivity : ComponentActivity() {
         private set
     internal fun isKeyHelpVisible(): Boolean = ui.isKeyHelpVisible()
     internal fun showKeyHelpForTest() = showKeyHelp()
+    internal fun reloadButton(): View = ui.reload
+    internal fun menuButton(): View = ui.menu
 
     /** Zeiger aktiv: eine Seite ist offen und der Fokus liegt nicht in der Leiste. */
     private fun pointerMode(): Boolean =
@@ -1140,6 +1149,11 @@ class BrowserActivity : ComponentActivity() {
         toolbarMode = false
         hideKeyboard()
         ui.address.clearFocus()
+        setWebTakesFocus(true)
+        if (tv && ui.startPage.visibility != View.VISIBLE) {
+            cancelIdleHide()
+            ui.setBarVisible(false, animate = false)
+        }
         web.requestFocus()
         applyCursorVisibility()
         onUserInput()
@@ -1150,9 +1164,32 @@ class BrowserActivity : ComponentActivity() {
         cancelIdleHide()
         cancelUpHold()
         cancelAddressJump()
-        ui.setBarVisible(true, animate = true)
-        focus.requestFocus()
+        // WebView darf den Fokus nicht zurückholen; sonst sieht man die Leiste, kann sie aber nicht bedienen.
+        setWebTakesFocus(false)
+        // Sofort sichtbar, nicht erst nach der Animation: sonst schlägt requestFocus oft fehl.
+        ui.setBarVisible(true, animate = false)
         applyCursorVisibility()
+        focusAddressBar(focus)
+    }
+
+    /** Fokus fest und sichtbar ins Adressfeld (oder einen anderen Leisten-Knopf) setzen. */
+    private fun focusAddressBar(focus: View = ui.address) {
+        focus.isFocusable = true
+        focus.isFocusableInTouchMode = true
+        fun tryFocus() {
+            if (isFinishing || isDestroyed || !toolbarMode) return
+            if (!focus.hasFocus()) focus.requestFocus()
+        }
+        tryFocus()
+        // Nach dem Einblenden/Layout noch einmal, falls der erste Versuch zu früh kam.
+        ui.root.post { tryFocus() }
+        ui.root.postDelayed({ tryFocus() }, 50)
+    }
+
+    private fun setWebTakesFocus(on: Boolean) {
+        if (!::web.isInitialized) return
+        web.isFocusable = on
+        web.isFocusableInTouchMode = on
     }
 
     private fun applyCursorVisibility() {
@@ -1242,10 +1279,18 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    private fun submitAddress() {
+        val target = BrowserUrl.target(ui.address.text.toString()) ?: return
+        pendingFallback = target.fallback?.let { target.url to it }
+        open(target.url)
+    }
+
     /** OK auf der Adressleiste: alles markieren und Tastatur öffnen; erscheint keine, Eingabe-Dialog. */
     private fun openAddressInput() {
         toolbarMode = true
-        ui.address.requestFocus()
+        setWebTakesFocus(false)
+        ui.setBarVisible(true, animate = false)
+        focusAddressBar(ui.address)
         ui.address.selectAll()
         showKeyboard(ui.address)
         if (tv) {
@@ -1466,8 +1511,7 @@ class BrowserActivity : ComponentActivity() {
             upHoldTick = null
             if (isFinishing || isDestroyed || upHoldOpened || !pointerMode()) return@Runnable
             val held = SystemClock.uptimeMillis() - upHoldDownAt
-            val atEdge = pageIsAtTop() && (cursorAtTop() || !cursorEnabled)
-            when (AddressBarHold.decide(down = true, heldMs = held, atEdge = atEdge, alreadyOpened = upHoldOpened)) {
+            when (AddressBarHold.decide(down = true, heldMs = held, alreadyOpened = upHoldOpened)) {
                 AddressBarHold.Action.OPEN -> {
                     upHoldOpened = true
                     ui.cursor.clearHoldProgress()

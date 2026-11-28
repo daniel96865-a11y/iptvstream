@@ -32,10 +32,10 @@ object BrowserKeyHelp {
         Line("Pfeile", "Zeiger bewegen oder Seite scrollen"),
         Line("OK", "Klicken"),
         Line("OK halten", "Menü für Link oder Bild"),
-        Line("Pfeil hoch halten", "Zur Adressleiste (etwa eine halbe Sekunde)"),
-        Line("Menü-Taste", "Zur Adressleiste; in der Leiste öffnet sie das Menü"),
+        Line("Pfeil hoch halten", "Von überall die Adressleiste öffnen (etwa 800 ms; kurzes Drücken scrollt)"),
+        Line("Menü-Taste", "Ebenfalls zur Adressleiste; in der Leiste öffnet sie das Menü"),
         Line("Zurück", "Eine Seite zurück, auf der ersten Seite den Browser schließen"),
-        Line("Pfeil runter in der Leiste", "Zurück zur Seite"),
+        Line("Pfeil runter in der Leiste", "Zurück zur Seite, die Leiste verschwindet"),
         Line("Seite hoch / runter", "Seite blättern, falls die Fernbedienung die Tasten hat"),
     )
 

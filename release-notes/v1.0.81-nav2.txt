@@ -1,0 +1,9 @@
+IPTVstream 1.0.81-nav2 (Testversion)
+
+TV-Browser: Die Leiste bleibt während einer Seite versteckt. Sie erscheint nur, wenn du Pfeil hoch etwa 800 ms durchgehend hältst (von überall auf der Seite, mit Fortschrittsring am Zeiger) oder die Menü-Taste drückst. Dann liegt der Fokus sichtbar im Adressfeld: OK öffnet die Tastatur, Enter lädt die Seite. Mit links und rechts erreichst du alle Knöpfe der Leiste, OK löst sie aus.
+
+Kurzes Pfeil hoch und Tastenwiederholung scrollen weiter wie bisher. 800 ms (statt 600 ms), damit schnelles Hochscrollen per Wiederholung nicht versehentlich die Leiste öffnet.
+
+Seitenladen, Seitenanfang, Zurück und der Zeiger am oberen Rand blenden die Leiste nicht mehr ein. Pfeil runter oder Zurück verlässt die Leiste, danach ist sie sofort wieder versteckt. Solange der Fokus in der Leiste ist, bleibt sie sichtbar.
+
+Am Handy ändert sich das Ein- und Ausblenden der Leiste nicht.

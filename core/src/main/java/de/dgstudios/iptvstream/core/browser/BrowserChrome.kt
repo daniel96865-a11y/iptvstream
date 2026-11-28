@@ -223,7 +223,7 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         }
         line("Adresse oder Suchbegriff oben eingeben.\nGesucht wird über DuckDuckGo.", if (tv) 15f else 14f, 0xDDFFFFFF.toInt(), if (tv) 14 else 10)
         if (tv) {
-            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nKanal- oder Seitentasten blättern. Langer OK-Druck auf einem Link oder Bild öffnet ein Menü; sonst schaltet er den Zeiger aus. Seiten mit eigener D-Pad-Steuerung werden erkannt.\nZurück geht eine Seite zurück. Pfeil hoch ganz oben oder die Menü-Taste öffnen die Adressleiste; die Leiste blendet sich von allein aus.", 13f, 0x99FFFFFF.toInt(), 18)
+            line("Fernbedienung: Pfeiltasten bewegen den Zeiger, OK klickt, am Rand wird gescrollt.\nKanal- oder Seitentasten blättern. Langer OK-Druck auf einem Link oder Bild öffnet ein Menü; sonst schaltet er den Zeiger aus. Seiten mit eigener D-Pad-Steuerung werden erkannt.\nZurück geht eine Seite zurück. Pfeil hoch halten (etwa 800 ms) oder die Menü-Taste öffnen die Adressleiste. Kurzes Drücken scrollt weiter. Die Leiste bleibt sonst versteckt.", 13f, 0x99FFFFFF.toInt(), 18)
         }
         startStatus.apply {
             gravity = Gravity.CENTER
@@ -252,6 +252,8 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         background = focusable(FIELD, dp(21).toFloat())
         isFocusable = true
         isClickable = true
+        // TV: auch im Touch-Modus (den ein fokussiertes EditText auslösen kann) per D-Pad erreichbar.
+        if (tv) isFocusableInTouchMode = true
     }
 
     /** Hintergrund mit gut sichtbarem Fokusrahmen (Fernbedienung). */

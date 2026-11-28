@@ -11,7 +11,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.TimeUnit
@@ -119,17 +118,27 @@ class BrowserActivityKeysTest {
     }
 
     @Test
-    fun enterAndUpOnlyOnAddressOpenKeyboardToo() {
-        for (variant in 0..1) {
-            val a = launch(url = null)
-            val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.hideSoftInputFromWindow(a.addressField().windowToken, 0)
-            if (variant == 0) press(a, KeyEvent.KEYCODE_ENTER, source = InputDevice.SOURCE_KEYBOARD)
-            else a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, source = InputDevice.SOURCE_KEYBOARD))
-            ShadowLooper.idleMainLooper()
-            assertTrue("Variante $variant", shadowOf(imm).isSoftInputVisible)
-            BrowserHolder.discard()
-        }
+    fun enterOnAddressLoadsPage() {
+        val a = launch(url = null)
+        val field = a.addressField() as android.widget.EditText
+        field.setText("https://example.com/")
+        val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(field.windowToken, 0)
+        press(a, KeyEvent.KEYCODE_ENTER, source = InputDevice.SOURCE_KEYBOARD)
+        assertEquals("https://example.com/", field.text.toString())
+        assertFalse("Enter lädt, öffnet nicht die Tastatur", shadowOf(imm).isSoftInputVisible)
+        assertFalse("nach dem Laden ist die Leiste wieder versteckt", a.isBarVisible())
+        assertFalse(field.isFocused)
+    }
+
+    @Test
+    fun upOnlyOkOnAddressOpensKeyboard() {
+        val a = launch(url = null)
+        val imm = a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(a.addressField().windowToken, 0)
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, source = InputDevice.SOURCE_KEYBOARD))
+        ShadowLooper.idleMainLooper()
+        assertTrue("OK (auch nur losgelassen) öffnet die Tastatur", shadowOf(imm).isSoftInputVisible)
     }
 
     @Test
@@ -137,8 +146,11 @@ class BrowserActivityKeysTest {
         val a = launch()
         goToAddressBar(a)
         assertTrue(a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
         val before = a.cursorPosition()
         press(a, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertFalse("Pfeil runter verlässt die Adresse", a.addressField().isFocused)
+        assertFalse("Leiste verschwindet sofort", a.isBarVisible())
         // erst der nächste Druck bewegt den Zeiger wieder
         assertEquals(before, a.cursorPosition())
         press(a, KeyEvent.KEYCODE_DPAD_DOWN)
@@ -161,13 +173,19 @@ class BrowserActivityKeysTest {
         a.hideBarForTest()
         press(a, KeyEvent.KEYCODE_DPAD_UP)
         assertFalse("kurzes Pfeil hoch darf nicht in die Adresse", a.addressField().isFocused)
-        assertTrue("Leiste darf sichtbar werden, ohne Fokus", a.isBarVisible())
+        assertFalse("TV-Leiste bleibt versteckt", a.isBarVisible())
     }
 
     @Test
-    fun longUpAtTopOpensAddressBar() {
+    fun longUpFromAnywhereOpensAddressBar() {
         val a = launch()
-        a.placeCursorAtTopForTest()
+        assertFalse(a.isBarVisible() || a.addressField().isFocused)
+        // Tastenwiederholung scrollt, öffnet aber nicht vor Ablauf der Haltezeit.
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 0))
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 3))
+        ShadowSystemClock.advanceBy(400, TimeUnit.MILLISECONDS)
+        ShadowLooper.idleMainLooper()
+        assertFalse("Wiederholen vor 800 ms öffnet nicht", a.addressField().isFocused)
         a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
         ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS + 50, TimeUnit.MILLISECONDS)
         ShadowLooper.idleMainLooper()
@@ -192,14 +210,34 @@ class BrowserActivityKeysTest {
         assertTrue(a.addressField().isFocused)
         press(a, KeyEvent.KEYCODE_BACK)
         assertFalse("Zurück in der Leiste geht zur Seite", a.addressField().isFocused)
+        assertFalse("Leiste verschwindet sofort", a.isBarVisible())
         assertFalse(a.isFinishing)
-        a.hideBarForTest()
         press(a, KeyEvent.KEYCODE_BACK)
         assertFalse("Zurück bei versteckter Leiste öffnet nicht die Adresse", a.addressField().isFocused)
         // Falls die WebView schon Verlauf hat, geht Zurück darin zurück und schließt nicht.
         val start = launch(url = null)
         press(start, KeyEvent.KEYCODE_BACK)
         assertTrue("auf der Startseite schließt Zurück den Browser", start.isFinishing)
+    }
+
+    @Test
+    fun rightFromAddressMovesToNextToolbarButton() {
+        val a = launch()
+        a.hideBarForTest()
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
+        ShadowLooper.idleMainLooper()
+        assertTrue("Menü setzt den Fokus ins Adressfeld", a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
+        press(a, KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue("rechts verlässt das Adressfeld", !a.addressField().isFocused)
+        assertTrue("rechts vom Adressfeld liegt das Menü", a.menuButton().isFocused)
+        assertTrue(a.isBarVisible())
+        press(a, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue("zurück ins Adressfeld", a.addressField().isFocused)
+        press(a, KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue("links vom Adressfeld liegt Neu laden", a.reloadButton().isFocused)
+        assertTrue(a.isBarVisible())
     }
 
     @Test
