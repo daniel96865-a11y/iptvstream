@@ -3,6 +3,8 @@ package de.dgstudios.iptvstream.core.browser
 import de.dgstudios.iptvstream.core.container
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -11,7 +13,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Message
 import android.os.SystemClock
-import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -65,6 +66,13 @@ class BrowserActivity : ComponentActivity() {
     /** Hosts, deren unsicheres Zertifikat der Nutzer in dieser Sitzung bestätigt hat. */
     private val trustedHosts = HashSet<String>()
     private var sslDialog: AlertDialog? = null
+    private val tabs = PageNav.Tabs()
+    private val scrollMem = PageNav.ScrollMemory()
+    private var spaDepth = 0
+    private var autoDpad = false
+    private var cursorPinned: Boolean? = null
+    private var addressJump: Runnable? = null
+    private var pageBarColor: Int? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,6 +142,10 @@ class BrowserActivity : ComponentActivity() {
         toolbarMode = true
         ui.startPage.visibility = View.VISIBLE
         ui.address.setText("")
+        ui.tintBar(null)
+        pageBarColor = null
+        cancelIdleHide()
+        ui.setBarVisible(true, animate = false)
         updateNav()
         focusAddress(showKeyboard = !tv)
     }
@@ -154,6 +166,12 @@ class BrowserActivity : ComponentActivity() {
         if (customView != null) exitCustomView()
         BrowserSession.clear(this)
         BrowserHolder.discard()
+        tabs.clear()
+        spaDepth = 0
+        autoDpad = false
+        cursorPinned = null
+        cursorEnabled = true
+        cancelAddressJump()
         bindWeb()
         web.onResume()
         web.resumeTimers()
@@ -172,17 +190,21 @@ class BrowserActivity : ComponentActivity() {
         web.isFocusableInTouchMode = true
         if (fresh) web.addJavascriptInterface(Bridge(), "DGBridge")
         web.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) lastTap = System.currentTimeMillis()
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                lastTap = System.currentTimeMillis()
+                val top = 48f * resources.displayMetrics.density
+                if (e.y <= top) showAppBar(focusAddress = false) else onUserInput()
+            }
             false
         }
+        web.setOnScrollChangeListener { _, _, y, _, oldY -> onPageScrolled(oldY, y) }
         if (fresh && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(web, BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN + BrowserJs.PAUSE_LISTENER, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN + BrowserJs.PAUSE_LISTENER + BrowserJs.PAGE_AGENT, setOf("*"))
             BrowserHolder.injectedEarly = true
         }
         injectedEarly = BrowserHolder.injectedEarly
-        web.setDownloadListener { url, _, _, _, _ ->
-            toast("Downloads sind im Browser nicht möglich.")
-            if (!tv) runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        web.setDownloadListener { url, _, disposition, mime, length ->
+            onDownload(url, disposition, mime, length)
         }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
@@ -287,8 +309,18 @@ class BrowserActivity : ComponentActivity() {
             ui.startPage.visibility = View.GONE
             setAddress(url)
             if (!injectedEarly) {
-                view.evaluateJavascript(BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN, null)
+                view.evaluateJavascript(BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN + BrowserJs.PAGE_AGENT, null)
             }
+            autoDpad = false
+            spaDepth = 0
+            if (cursorPinned == null) {
+                cursorEnabled = true
+                applyCursorVisibility()
+            }
+            showAppBar(focusAddress = false)
+            ui.tintBar(null)
+            pageBarColor = null
+            if (BrowserUrl.isWeb(url)) tabs.remember(url!!, view.title.orEmpty())
             updateNav()
         }
 
@@ -296,8 +328,11 @@ class BrowserActivity : ComponentActivity() {
             // Seite ist da: kein Rückfall mehr nötig (außer es war genau die fehlgeschlagene https-Seite).
             val fb = pendingFallback
             if (fb != null && url != null && !BrowserUrl.same(fb.first, url) && url != "about:blank") pendingFallback = null
-            if (!injectedEarly) view.evaluateJavascript(BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN, null)
+            if (!injectedEarly) view.evaluateJavascript(BrowserJs.HIDE + BrowserJs.AUTO_FULLSCREEN + BrowserJs.PAGE_AGENT, null)
             setAddress(url)
+            if (BrowserUrl.isWeb(url)) tabs.remember(url!!, view.title.orEmpty())
+            val y = scrollMem.get(url)
+            if (y != null && y > 0) view.evaluateJavascript(BrowserJs.restoreScroll(y), null)
             updateNav()
         }
 
@@ -334,7 +369,7 @@ class BrowserActivity : ComponentActivity() {
                 if (prefs.adblock && e != null && e.shouldBlockPopup(url!!, pageHost)) {
                     toast("Popup blockiert")
                 } else {
-                    web.loadUrl(url!!)
+                    openNewTab(url)
                 }
             }
             probe.webViewClient = object : WebViewClient() {
@@ -420,6 +455,36 @@ class BrowserActivity : ComponentActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun pageEvent(kind: String?, url: String?, title: String?) {
+            val a = act() ?: return
+            a.runOnUiThread { a.onPageEvent(kind, url, title) }
+        }
+
+        @JavascriptInterface
+        fun openTab(url: String?) {
+            val a = act() ?: return
+            a.runOnUiThread { a.openNewTab(url) }
+        }
+
+        @JavascriptInterface
+        fun pageTheme(color: String?) {
+            val a = act() ?: return
+            a.runOnUiThread { a.onPageTheme(color) }
+        }
+
+        @JavascriptInterface
+        fun pageDpad(raw: String?) {
+            val a = act() ?: return
+            a.runOnUiThread { a.onPageDpad(raw) }
+        }
+
+        @JavascriptInterface
+        fun pageScroll(y: Int, dy: Int) {
+            val a = act() ?: return
+            a.runOnUiThread { a.onPageScrolled(y - dy, y) }
+        }
     }
 
     /** Ausblende-CSS nachreichen, wenn die Filterregeln erst nach dem Seitenstart fertig wurden. */
@@ -431,7 +496,12 @@ class BrowserActivity : ComponentActivity() {
 
     private fun setPageFullscreen(on: Boolean) {
         pageFullscreen = on
-        ui.toolbar.visibility = if (on) View.GONE else View.VISIBLE
+        if (on) {
+            cancelIdleHide()
+            ui.setBarVisible(false, animate = false)
+        } else {
+            showAppBar(focusAddress = false)
+        }
         immersive(on)
         if (!tv) requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -440,7 +510,7 @@ class BrowserActivity : ComponentActivity() {
 
     private fun setupChrome() {
         ui.close.setOnClickListener { closeBrowser() }
-        ui.back.setOnClickListener { if (web.canGoBack()) web.goBack() }
+        ui.back.setOnClickListener { goBack() }
         ui.forward.setOnClickListener { if (web.canGoForward()) web.goForward() }
         ui.reload.setOnClickListener { if (web.url != null) web.reload() }
         ui.menu.setOnClickListener { showMenu() }
@@ -489,7 +559,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun updateNav() {
-        ui.back.alpha = if (web.canGoBack()) 1f else 0.4f
+        ui.back.alpha = if (web.canGoBack() || spaDepth > 0 || tabs.size > 1) 1f else 0.4f
         ui.forward.alpha = if (web.canGoForward()) 1f else 0.4f
     }
 
@@ -521,10 +591,15 @@ class BrowserActivity : ComponentActivity() {
             return
         }
         // TV: einfache Liste, mit der Fernbedienung gut zu bedienen.
-        val items = arrayOf(
+        val items = mutableListOf(
             "Browser schließen (zurück zu IPTV)",
             "Startseite",
             "Adresse eingeben",
+        )
+        if (tabs.size > 1) items += "Offene Seiten (${tabs.size})"
+        items += listOf(
+            "Zeiger: " + if (cursorEnabled) "an" else "aus",
+            "Leiste automatisch ausblenden: " + if (prefs.autoHideBar) "an" else "aus",
             "Werbeblocker: " + if (prefs.adblock) "an" else "aus",
             "Angetipptes Video sofort im Vollbild: " + if (prefs.autoFullscreen) "an" else "aus",
             "Sicheres DNS: " + secureDnsLabel(),
@@ -533,16 +608,20 @@ class BrowserActivity : ComponentActivity() {
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Browser · Beta")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> closeBrowser()
-                    1 -> resetToStart()
-                    2 -> showAddressDialog()
-                    3 -> toggleAdblock()
-                    4 -> toggleAutoFs()
-                    5 -> showSecureDnsDialog()
-                    6 -> updateLists()
-                    7 -> clearData()
+            .setItems(items.toTypedArray()) { _, which ->
+                val label = items[which]
+                when {
+                    which == 0 -> closeBrowser()
+                    which == 1 -> resetToStart()
+                    which == 2 -> showAddressDialog()
+                    label.startsWith("Offene Seiten") -> showTabs()
+                    label.startsWith("Zeiger") -> toggleCursor()
+                    label.startsWith("Leiste automatisch") -> toggleAutoHideBar()
+                    label.startsWith("Werbeblocker") -> toggleAdblock()
+                    label.startsWith("Angetipptes Video") -> toggleAutoFs()
+                    label.startsWith("Sicheres DNS") -> showSecureDnsDialog()
+                    label.startsWith("Filterlisten") -> updateLists()
+                    label.startsWith("Browserdaten") -> clearData()
                 }
             }
             .setNegativeButton("Fertig", null)
@@ -637,7 +716,9 @@ class BrowserActivity : ComponentActivity() {
         m.add(0, 1, 0, "Vor").isEnabled = web.canGoForward()
         m.add(0, 2, 1, "Neu laden").isEnabled = web.url != null
         m.add(0, 8, 2, "Startseite")
-        m.add(0, 3, 3, "Werbeblocker").apply { isCheckable = true; isChecked = prefs.adblock }
+        if (tabs.size > 1) m.add(0, 10, 3, "Offene Seiten (${tabs.size})")
+        m.add(0, 11, 4, "Leiste automatisch ausblenden").apply { isCheckable = true; isChecked = prefs.autoHideBar }
+        m.add(0, 3, 5, "Werbeblocker").apply { isCheckable = true; isChecked = prefs.adblock }
         m.add(0, 4, 4, "Video sofort im Vollbild").apply { isCheckable = true; isChecked = prefs.autoFullscreen }
         m.add(0, 9, 5, "Sicheres DNS: " + secureDnsLabel())
         m.add(0, 5, 5, "Filterlisten aktualisieren")
@@ -654,6 +735,8 @@ class BrowserActivity : ComponentActivity() {
                 7 -> closeBrowser()
                 8 -> resetToStart()
                 9 -> showSecureDnsDialog()
+                10 -> showTabs()
+                11 -> toggleAutoHideBar()
             }
             true
         }
@@ -686,9 +769,22 @@ class BrowserActivity : ComponentActivity() {
         when {
             customView != null -> exitCustomView()
             pageFullscreen -> web.evaluateJavascript("window.__dgFsExit && window.__dgFsExit()", null)
-            tv && toolbarMode && web.url != null && ui.startPage.visibility != View.VISIBLE -> enterPointer()
-            web.canGoBack() -> web.goBack()
-            else -> finish()
+            // Versteckte Leiste: erst einblenden und zur Adresse, zweites Zurück = Seite zurück.
+            !ui.barVisible && ui.startPage.visibility != View.VISIBLE && web.url != null -> enterToolbar()
+            else -> rememberScroll {
+                when {
+                    web.canGoBack() -> web.goBack()
+                    spaDepth > 0 -> {
+                        spaDepth--
+                        web.evaluateJavascript("history.back()", null)
+                    }
+                    tabs.size > 1 -> {
+                        val tab = tabs.closeCurrent()
+                        if (tab != null && BrowserUrl.isWeb(tab.url)) web.loadUrl(tab.url) else finish()
+                    }
+                    else -> finish()
+                }
+            }
         }
     }
 
@@ -771,7 +867,10 @@ class BrowserActivity : ComponentActivity() {
         val code = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
         if (code == KeyEvent.KEYCODE_MENU) {
-            if (remote.shouldAct(code, e.action, e.repeatCount, clickOnce = true)) showMenu()
+            if (remote.shouldAct(code, e.action, e.repeatCount, clickOnce = true)) {
+                val inBar = toolbarMode && ui.barVisible && focusedView()?.let { isInToolbar(it) } == true
+                if (inBar) showMenu() else enterToolbar()
+            }
             return true
         }
         // Vollbild-Video: Tasten an das Video geben.
@@ -805,6 +904,42 @@ class BrowserActivity : ComponentActivity() {
             return false
         }
         val act = remote.shouldAct(code, e.action, e.repeatCount, clickOnce = cmd == TvRemote.Cmd.CLICK)
+
+        if (cmd == TvRemote.Cmd.PAGE_UP || cmd == TvRemote.Cmd.PAGE_DOWN) {
+            if (ui.startPage.visibility != View.VISIBLE && web.url != null) {
+                if (act) pageScroll(if (cmd == TvRemote.Cmd.PAGE_DOWN) 1 else -1)
+                return true
+            }
+            return false
+        }
+
+        // Langer OK-Druck: Kontextmenü auf Link/Bild, sonst Zeiger ein/aus.
+        if (cmd == TvRemote.Cmd.CLICK && pointerMode()) {
+            if (down && e.isLongPress) {
+                suppressClick = true
+                if (cursorEnabled) inspectThenContextOrToggle() else toggleCursor()
+                return true
+            }
+            if (suppressClick) {
+                if (!down) suppressClick = false
+                return true
+            }
+        }
+
+        // Zeiger aus: Pfeile und OK gehen in die Seite. Am oberen Seitenrand öffnet
+        // Pfeil hoch sofort die Adressleiste (nicht auf Seiten mit eigener D-Pad-Steuerung).
+        if (pointerMode() && !cursorEnabled) {
+            if (!autoDpad && cmd == TvRemote.Cmd.UP && act && e.repeatCount == 0 && pageIsAtTop()) {
+                enterToolbar()
+                return true
+            }
+            if (!web.hasFocus()) web.requestFocus()
+            web.dispatchKeyEvent(e)
+            if (!autoDpad && cmd == TvRemote.Cmd.UP && down && e.repeatCount == 0) scheduleAddressJump()
+            else if (cmd != TvRemote.Cmd.UP) cancelAddressJump()
+            onUserInput()
+            return true
+        }
 
         if (!pointerMode()) {
             // Leiste/Startseite: normale Fokus-Steuerung, aber OK selbst auslösen (CEC liefert teils nur „losgelassen“,
@@ -856,15 +991,115 @@ class BrowserActivity : ComponentActivity() {
         // Ein Knopf der Leiste hält noch den Fokus (WebView nimmt ihn nicht): Leiste nicht versehentlich bedienen.
         when (cmd) {
             TvRemote.Cmd.CLICK -> tapAtCursor()
-            else -> moveCursor(cmd, e)
+            TvRemote.Cmd.UP, TvRemote.Cmd.DOWN, TvRemote.Cmd.LEFT, TvRemote.Cmd.RIGHT -> moveCursor(cmd, e)
+            else -> Unit
         }
         return true
+    }
+
+
+    private var idleHide: Runnable? = null
+
+    private fun pageIsAtTop(): Boolean =
+        ToolbarAutoHide.isPageAtTop(web.scrollY, web.canScrollVertically(-1))
+
+    private fun cursorAtTop(): Boolean {
+        if (!tv || !cursorEnabled || !pointerMode()) return false
+        val edge = 36f * resources.displayMetrics.density
+        return ui.cursor.cy <= edge
+    }
+
+    private fun toolbarInteractive(): Boolean =
+        toolbarMode || ui.address.hasFocus() || inputDialog?.isShowing == true || sslDialog?.isShowing == true
+
+    private fun canAutoHide(): Boolean = ToolbarAutoHide.canHide(
+        enabled = prefs.autoHideBar,
+        startPageVisible = ui.startPage.visibility == View.VISIBLE,
+        toolbarInteractive = toolbarInteractive(),
+        cursorAtTop = cursorAtTop(),
+        fullscreen = customView != null || pageFullscreen,
+    )
+
+    private fun showAppBar(focusAddress: Boolean) {
+        if (focusAddress) {
+            enterToolbar()
+            return
+        }
+        cancelIdleHide()
+        ui.setBarVisible(true, animate = true)
+        if (canAutoHide()) scheduleIdleHide()
+    }
+
+    private fun scheduleIdleHide() {
+        cancelIdleHide()
+        if (!prefs.autoHideBar) return
+        val r = Runnable {
+            idleHide = null
+            if (canAutoHide()) ui.setBarVisible(false, animate = true)
+        }
+        idleHide = r
+        ui.root.postDelayed(r, ToolbarAutoHide.IDLE_MS)
+    }
+
+    private fun cancelIdleHide() {
+        idleHide?.let { ui.root.removeCallbacks(it) }
+        idleHide = null
+    }
+
+    private fun onUserInput() {
+        if (ui.startPage.visibility == View.VISIBLE || customView != null || pageFullscreen) return
+        if (!prefs.autoHideBar) {
+            ui.setBarVisible(true, animate = false)
+            return
+        }
+        if (cursorAtTop() || toolbarInteractive()) {
+            showAppBar(focusAddress = false)
+            return
+        }
+        scheduleIdleHide()
+    }
+
+    private fun onPageScrolled(oldY: Int, y: Int) {
+        val dy = y - oldY
+        if (ToolbarAutoHide.hideOnScrollDown(canAutoHide(), dy)) {
+            cancelIdleHide()
+            ui.setBarVisible(false, animate = true)
+        } else if (ToolbarAutoHide.showOnScrollUp(prefs.autoHideBar, ui.startPage.visibility == View.VISIBLE, customView != null || pageFullscreen, dy, ToolbarAutoHide.isPageAtTop(y, web.canScrollVertically(-1)))) {
+            showAppBar(focusAddress = false)
+        }
+    }
+
+    private fun toggleAutoHideBar() {
+        prefs.autoHideBar = !prefs.autoHideBar
+        if (prefs.autoHideBar) {
+            toast("Leiste blendet sich automatisch aus")
+            onUserInput()
+        } else {
+            cancelIdleHide()
+            ui.setBarVisible(true, animate = true)
+            toast("Leiste bleibt sichtbar")
+        }
     }
 
     // Für Tests
     internal fun cursorPosition(): Pair<Float, Float> = ui.cursor.cx to ui.cursor.cy
     internal fun addressField(): View = ui.address
     internal fun closeButton(): View = ui.close
+    internal fun isBarVisible(): Boolean = ui.barVisible
+    internal fun hideBarForTest() {
+        cancelIdleHide()
+        ui.setBarVisible(false, animate = false)
+    }
+    internal fun placeCursorAtTopForTest() {
+        val c = ui.cursor
+        if (c.width <= 0 || c.height <= 0) {
+            val w = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+            val h = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+            ui.root.measure(w, h)
+            ui.root.layout(0, 0, ui.root.measuredWidth.coerceAtLeast(1920), ui.root.measuredHeight.coerceAtLeast(1080))
+        }
+        c.moveTo(c.width / 2f, 0f)
+    }
     internal var lastTapForTest = 0
         private set
 
@@ -879,15 +1114,43 @@ class BrowserActivity : ComponentActivity() {
      */
     private var toolbarMode = true
 
+    /** Im Zeiger-Modus steuern die Pfeile den Overlay-Cursor; ausgeschaltet laufen sie in die Seite. */
+    private var cursorEnabled = true
+    private var suppressClick = false
+
     private fun enterPointer() {
         toolbarMode = false
         hideKeyboard()
+        ui.address.clearFocus()
         web.requestFocus()
+        applyCursorVisibility()
+        onUserInput()
     }
 
     private fun enterToolbar(focus: View = ui.address) {
         toolbarMode = true
+        cancelIdleHide()
+        cancelAddressJump()
+        ui.setBarVisible(true, animate = true)
         focus.requestFocus()
+        applyCursorVisibility()
+    }
+
+    private fun applyCursorVisibility() {
+        if (!tv) return
+        ui.cursor.visibility = if (pointerMode() && cursorEnabled) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    private fun toggleCursor() {
+        cursorEnabled = !cursorEnabled
+        cursorPinned = cursorEnabled
+        applyCursorVisibility()
+        if (cursorEnabled) {
+            web.requestFocus()
+            toast("Zeiger ein: Pfeiltasten bewegen den Zeiger")
+        } else {
+            toast("Zeiger aus: Seite mit den Pfeiltasten bedienen. Langer OK-Druck schaltet den Zeiger wieder ein.")
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -915,14 +1178,32 @@ class BrowserActivity : ComponentActivity() {
         val step = CursorNav.stepPx(CURSOR_STEP_DP * density, level)
         val s = CursorNav.move(
             c.cx, c.cy, dx, dy, step, c.width.toFloat(), c.height.toFloat(), 36f * density,
-            pageAtTop = !web.canScrollVertically(-1),
+            pageAtTop = pageIsAtTop(),
         )
         when (s.kind) {
             CursorNav.Kind.TO_TOOLBAR -> enterToolbar()
-            CursorNav.Kind.MOVE -> c.moveTo(s.x, s.y)
-            CursorNav.Kind.SCROLL -> {
+            CursorNav.Kind.MOVE -> {
+                if (cmd != TvRemote.Cmd.UP) cancelAddressJump()
                 c.moveTo(s.x, s.y)
-                web.evaluateJavascript(BrowserJs.scrollAt(s.x / density, s.y / density, (s.scrollDy / density).toInt()), null)
+                web.evaluateJavascript(BrowserJs.hoverAt(s.x / density, s.y / density), null)
+                if (cursorAtTop()) showAppBar(focusAddress = false) else onUserInput()
+            }
+            CursorNav.Kind.SCROLL -> {
+                cancelAddressJump()
+                c.moveTo(s.x, s.y)
+                web.evaluateJavascript(
+                    BrowserJs.scrollAt(
+                        s.x / density, s.y / density,
+                        (s.scrollDx / density).toInt(), (s.scrollDy / density).toInt(),
+                    ),
+                    null,
+                )
+                if (s.scrollDy > 0 && canAutoHide()) {
+                    cancelIdleHide()
+                    ui.setBarVisible(false, animate = true)
+                } else {
+                    onUserInput()
+                }
             }
         }
     }
@@ -1036,17 +1317,204 @@ class BrowserActivity : ComponentActivity() {
         val c = ui.cursor
         c.flash()
         lastTap = System.currentTimeMillis()
-        val t = SystemClock.uptimeMillis()
-        fun ev(action: Int, time: Long) = MotionEvent.obtain(t, time, action, c.cx, c.cy, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-        }
-        val downEv = ev(MotionEvent.ACTION_DOWN, t)
-        val upEv = ev(MotionEvent.ACTION_UP, t + 60)
-        web.dispatchTouchEvent(downEv)
-        web.dispatchTouchEvent(upEv)
-        downEv.recycle()
-        upEv.recycle()
+        val density = resources.displayMetrics.density
+        web.evaluateJavascript(BrowserJs.clickAt(c.cx / density, c.cy / density), null)
         checkWebInput()
+    }
+
+    private fun pageScroll(direction: Int) {
+        val key = if (direction > 0) "PageDown" else "PageUp"
+        val c = ui.cursor
+        val density = resources.displayMetrics.density
+        val dy = direction * CursorNav.pageDelta(c.height.toFloat().coerceAtLeast(1f))
+        web.evaluateJavascript(BrowserJs.pageKey(key)) { raw ->
+            if (PageNav.jsString(raw) == "stop") return@evaluateJavascript
+            web.evaluateJavascript(
+                BrowserJs.scrollAt(c.cx / density, c.cy / density, 0, (dy / density).toInt()),
+                null,
+            )
+        }
+    }
+
+
+    private fun rememberScroll(then: () -> Unit) {
+        val url = if (::web.isInitialized) web.url else null
+        val title = if (::web.isInitialized) web.title.orEmpty() else ""
+        var done = false
+        fun go(y: Int) {
+            if (done) return
+            done = true
+            scrollMem.save(url, y)
+            if (BrowserUrl.isWeb(url)) tabs.remember(url!!, title, y)
+            then()
+        }
+        if (!::web.isInitialized || url == null) {
+            go(0)
+            return
+        }
+        web.evaluateJavascript(BrowserJs.scrollY()) { raw ->
+            go(PageNav.jsString(raw)?.toIntOrNull() ?: 0)
+        }
+        ui.root.postDelayed({ go(0) }, 300)
+    }
+
+    private fun openNewTab(url: String?) {
+        if (!BrowserUrl.isWeb(url)) return
+        rememberScroll {
+            tabs.open(url!!)
+            hideKeyboard()
+            ui.startPage.visibility = View.GONE
+            web.loadUrl(url)
+            toolbarMode = false
+            web.requestFocus()
+            applyCursorVisibility()
+        }
+    }
+
+    private fun showTabs() {
+        if (tabs.size == 0) {
+            toast("Keine offenen Seiten")
+            return
+        }
+        val labels = tabs.items.mapIndexed { i, tab ->
+            val mark = if (i == tabs.index) "• " else ""
+            mark + tab.title.ifBlank { tab.url }.ifBlank { "Seite ${i + 1}" }
+        }.toTypedArray()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Offene Seiten")
+            .setItems(labels) { _, i ->
+                rememberScroll {
+                    val tab = tabs.switchTo(i) ?: return@rememberScroll
+                    if (BrowserUrl.isWeb(tab.url)) web.loadUrl(tab.url)
+                }
+            }
+            .setNegativeButton("Fertig", null)
+            .show()
+    }
+
+    private fun onPageEvent(kind: String?, url: String?, title: String?) {
+        when (kind) {
+            "push" -> spaDepth++
+            "pop" -> {
+                if (spaDepth > 0) spaDepth--
+                scrollMem.get(url)?.let { y -> if (y > 0) web.evaluateJavascript(BrowserJs.restoreScroll(y), null) }
+            }
+        }
+        if (BrowserUrl.isWeb(url)) {
+            tabs.remember(url!!, title.orEmpty())
+            setAddress(url)
+            prefs.lastUrl = url
+        }
+        updateNav()
+    }
+
+    private fun onPageTheme(color: String?) {
+        pageBarColor = PageNav.parseColor(color)
+        ui.tintBar(pageBarColor)
+    }
+
+    private fun onPageDpad(raw: String?) {
+        val parts = (raw ?: "").split('|', limit = 2)
+        if (!PageNav.looksLikeTvWebApp(parts.getOrNull(0), parts.getOrNull(1))) return
+        if (autoDpad) return
+        autoDpad = true
+        if (cursorPinned == null && cursorEnabled) {
+            cursorEnabled = false
+            applyCursorVisibility()
+            toast("Diese Seite nutzt die Pfeiltasten direkt. Langer OK-Druck schaltet den Zeiger ein.")
+        }
+    }
+
+    private fun cancelAddressJump() {
+        addressJump?.let { ui.root.removeCallbacks(it) }
+        addressJump = null
+    }
+
+    private fun scheduleAddressJump() {
+        if (!tv || autoDpad) return
+        cancelAddressJump()
+        val started = SystemClock.uptimeMillis()
+        var before: PageNav.Probe? = null
+        web.evaluateJavascript(BrowserJs.probe()) { raw -> before = PageNav.parseProbe(raw) }
+        val run = Runnable {
+            addressJump = null
+            if (isFinishing || isDestroyed || autoDpad || !pointerMode()) return@Runnable
+            var decided = false
+            fun decide(after: PageNav.Probe?, fromJs: Boolean) {
+                if (decided) return
+                decided = true
+                val start = before ?: PageNav.Probe(0, "", false)
+                val end = after ?: start
+                val elapsed = SystemClock.uptimeMillis() - started
+                if (PageNav.shouldJumpToAddressBar(elapsed, start, end, isRepeat = false, dpadPage = autoDpad)) {
+                    enterToolbar()
+                }
+            }
+            web.evaluateJavascript(BrowserJs.probe()) { raw -> decide(PageNav.parseProbe(raw), true) }
+            // Wenn die Seite nicht antwortet (Tests ohne JS): nach kurzer Zeit als unverändert werten.
+            ui.root.postDelayed({ decide(before, false) }, 40)
+        }
+        addressJump = run
+        ui.root.postDelayed(run, PageNav.EDGE_WAIT_MS)
+    }
+
+    private fun inspectThenContextOrToggle() {
+        val c = ui.cursor
+        val density = resources.displayMetrics.density
+        web.evaluateJavascript(BrowserJs.inspectAt((c.cx / density).toInt(), (c.cy / density).toInt())) { raw ->
+            val hit = PageNav.parseHit(raw)
+            if (hit != null) showContextMenu(hit) else toggleCursor()
+        }
+    }
+
+    private fun showContextMenu(hit: PageNav.Hit) {
+        val items = mutableListOf<String>()
+        val acts = mutableListOf<() -> Unit>()
+        val link = hit.link
+        if (!link.isNullOrBlank()) {
+            items += "In neuem Tab öffnen"
+            acts += { openNewTab(link) }
+            items += "Link kopieren"
+            acts += { copyText(link, "Link kopiert") }
+        }
+        if (hit.hasImage && !hit.src.isNullOrBlank() && hit.src != hit.href) {
+            items += "Bild-Adresse kopieren"
+            acts += { copyText(hit.src!!, "Adresse kopiert") }
+        }
+        if (items.isEmpty()) {
+            toggleCursor()
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(hit.text?.takeIf { it.isNotBlank() } ?: "Link")
+            .setItems(items.toTypedArray()) { _, i -> acts[i]() }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun copyText(text: String, ok: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("link", text))
+        toast(ok)
+    }
+
+    private fun onDownload(url: String?, disposition: String?, mime: String?, length: Long) {
+        val name = PageNav.downloadName(disposition, url, mime)
+        val size = if (length > 0) "\n" + (if (length >= 1_000_000) "%.1f MB".format(length / 1_000_000.0) else "${length / 1000} KB") else ""
+        val message = "$name$size\n\nIm Browser wird nichts gespeichert."
+        runOnUiThread {
+            val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Download")
+                .setMessage(message)
+                .setPositiveButton("Link kopieren") { _, _ -> if (!url.isNullOrBlank()) copyText(url, "Link kopiert") }
+                .setNegativeButton("Schließen", null)
+            if (!tv && BrowserUrl.isWeb(url)) {
+                b.setNeutralButton("Öffnen") { _, _ ->
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                }
+            }
+            b.show()
+        }
     }
 
     // ------------------------------------------------------------ Lebenszyklus
@@ -1068,6 +1536,8 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelAddressJump()
+        cancelIdleHide()
         customCallback?.onCustomViewHidden()
         sslDialog?.dismiss()
         if (current === this) current = null

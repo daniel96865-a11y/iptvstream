@@ -130,7 +130,7 @@ fun TvCategoryList(
     LazyColumn(
         state = listState,
         modifier = modifier.width(240.dp).fillMaxHeight(),
-        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+        contentPadding = tvFocusContentPadding(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         itemsIndexed(items, key = { _, c -> c.id }) { index, c ->
@@ -280,7 +280,7 @@ fun TvCategoryDrawer(
                         state = if (browsingAll) listState else filterState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = listBottom),
+                        contentPadding = PaddingValues(start = TvFocusHalo, end = TvFocusHalo, top = TvFocusHalo, bottom = listBottom + TvFocusHalo),
                     ) {
                         itemsIndexed(shown, key = { _, c -> c.id }) { index, c ->
                             var rowFocused by remember { mutableStateOf(false) }
@@ -423,7 +423,7 @@ internal fun TvSourceChips(
         }
     }
     Row(
-        Modifier.padding(start = 6.dp, bottom = 8.dp),
+        Modifier.tvFocusRowPadding(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (hasProvider) {
@@ -773,7 +773,7 @@ fun TvLiveScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 8.dp, horizontal = 6.dp),
+                contentPadding = tvFocusContentPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(items, key = { _, c -> c.streamId }, contentType = { _, _ -> "channel" }) { index, ch ->

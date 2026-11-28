@@ -49,6 +49,12 @@ class BrowserActivityKeysTest {
         ShadowLooper.idleMainLooper()
     }
 
+    /** Zeiger an den oberen Rand und ein Pfeil hoch: sofort in die Adressleiste, ohne 120-ms-Wartezeit. */
+    private fun goToAddressBar(a: BrowserActivity) {
+        a.placeCursorAtTopForTest()
+        press(a, KeyEvent.KEYCODE_DPAD_UP)
+    }
+
     @Test
     fun arrowsMoveCursorFromAnySource() {
         val a = launch()
@@ -124,7 +130,7 @@ class BrowserActivityKeysTest {
     @Test
     fun upFromPageTopGoesToToolbarAndDownBack() {
         val a = launch()
-        repeat(30) { press(a, KeyEvent.KEYCODE_DPAD_UP) }
+        goToAddressBar(a)
         assertTrue(a.addressField().isFocused)
         val before = a.cursorPosition()
         press(a, KeyEvent.KEYCODE_DPAD_DOWN)
@@ -137,9 +143,33 @@ class BrowserActivityKeysTest {
     @Test
     fun closeButtonReachableAndClickableWithUpOnlyOk() {
         val a = launch()
-        repeat(30) { press(a, KeyEvent.KEYCODE_DPAD_UP) }
+        goToAddressBar(a)
         a.closeButton().requestFocus()
         a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, source = InputDevice.SOURCE_KEYBOARD))
         assertTrue(a.isFinishing)
+    }
+
+    @Test
+    fun upAtTopAlwaysOpensAddressBarEvenWhenScrollLooksPossible() {
+        val a = launch()
+        a.placeCursorAtTopForTest()
+        // Genau ein Pfeil hoch, ohne 120 ms zu warten: Leiste sichtbar, Fokus in der Adresse.
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+        ShadowLooper.idleMainLooper()
+        assertTrue("Adresse nach Pfeil hoch", a.addressField().isFocused)
+        assertTrue("Leiste sichtbar", a.isBarVisible())
+        press(a, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue("Pfeil runter verlässt die Adresse", !a.addressField().isFocused)
+        a.hideBarForTest()
+        assertTrue(!a.isBarVisible())
+        press(a, KeyEvent.KEYCODE_BACK)
+        assertTrue("Zurück blendet die Adresse ein", a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
+        press(a, KeyEvent.KEYCODE_DPAD_DOWN)
+        a.hideBarForTest()
+        press(a, KeyEvent.KEYCODE_MENU)
+        assertTrue("Menü öffnet die Adresse", a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
     }
 }

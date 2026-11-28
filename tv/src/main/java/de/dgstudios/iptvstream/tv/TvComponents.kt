@@ -123,9 +123,8 @@ fun Modifier.tvFocus(
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            clip = false
         }
-        .clip(shape)
-        .background(animatedBg(bg, s.animations), shape)
         .then(
             when {
                 focused -> Modifier.border(3.dp, androidx.compose.ui.graphics.lerp(s.accent, Color.White, 0.55f), shape)
@@ -133,6 +132,7 @@ fun Modifier.tvFocus(
                 else -> Modifier
             },
         )
+        .background(animatedBg(bg, s.animations), shape)
         .then(
             if (lockDirections) {
                 // Die Plattform sucht sonst in langen Listen weiter und blockiert den Fernseher.

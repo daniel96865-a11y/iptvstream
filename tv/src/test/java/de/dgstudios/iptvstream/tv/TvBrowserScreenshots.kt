@@ -82,4 +82,33 @@ class TvBrowserScreenshots {
         ui.close.requestFocus()
         paparazzi.snapshot(ui.root)
     }
+
+    @Test
+    fun browserZeigerAufSeite() {
+        val ui = BrowserChrome(paparazzi.context, tv = true)
+        ui.attachWeb(android.view.View(paparazzi.context).apply { setBackgroundColor(0xFFE8EEF5.toInt()) })
+        ui.startPage.visibility = android.view.View.GONE
+        ui.address.setText("https://example.com/")
+        ui.cursor.visibility = android.view.View.VISIBLE
+        ui.cursor.moveTo(420f, 260f)
+        paparazzi.snapshot(ui.root)
+    }
+
+    @Test
+    fun browserLeisteVersteckt() {
+        val ui = BrowserChrome(paparazzi.context, tv = true)
+        ui.attachWeb(android.view.View(paparazzi.context).apply { setBackgroundColor(0xFFE8EEF5.toInt()) })
+        ui.startPage.visibility = android.view.View.GONE
+        ui.address.setText("https://example.com/")
+        ui.cursor.visibility = android.view.View.VISIBLE
+        ui.cursor.moveTo(420f, 260f)
+        // Maße setzen, dann Leiste ohne Animation ausblenden.
+        ui.root.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+        )
+        ui.root.layout(0, 0, 1920, 1080)
+        ui.setBarVisible(false, animate = false)
+        paparazzi.snapshot(ui.root)
+    }
 }

@@ -15,6 +15,11 @@ class BrowserPrefs(ctx: Context) {
         get() = sp.getBoolean("auto_fullscreen", true)
         set(v) = sp.edit().putBoolean("auto_fullscreen", v).apply()
 
+    /** Leiste nach Scrollen oder kurzer Pause ausblenden (Standard: an). */
+    var autoHideBar: Boolean
+        get() = sp.getBoolean("auto_hide_bar", true)
+        set(v) = sp.edit().putBoolean("auto_hide_bar", v).apply()
+
     /** Sicheres DNS: off, cloudflare, quad9, google oder custom (siehe [SecureDns]). */
     var secureDns: String
         get() = sp.getString("secure_dns", SecureDns.OFF) ?: SecureDns.OFF

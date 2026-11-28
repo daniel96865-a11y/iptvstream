@@ -328,21 +328,409 @@ function __dgEditable(a){
 })();
 """
 
-    /** Scrollt das scrollbare Element unter dem Zeiger (oder die Seite). x/y in CSS-Pixeln. */
-    fun scrollAt(x: Float, y: Float, dy: Int): String = """
-(function(x,y,dy){
-  var e = document.elementFromPoint(x,y);
-  while (e && e !== document.body && e !== document.documentElement) {
-    try {
-      var s = getComputedStyle(e);
-      if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && e.scrollHeight > e.clientHeight + 2) {
-        var before = e.scrollTop; e.scrollBy(0, dy); if (e.scrollTop !== before) return 'el';
-      }
-    } catch (x) {}
-    e = e.parentElement;
+    /** Gemeinsame Helfer: Element unter dem Zeiger, auch Shadow-DOM und gleich-originige Rahmen. */
+    private const val POINT = """
+function __dgPoint(x,y){
+  function deep(root,x,y,n){
+    if(!root||n>20) return null;
+    var el=null;
+    try{ el=root.elementFromPoint(x,y); }catch(e){ return null; }
+    if(!el) return null;
+    if(el.shadowRoot){ var inn=deep(el.shadowRoot,x,y,n+1); if(inn) return inn; }
+    var tag=(el.tagName||'').toUpperCase();
+    if(tag==='IFRAME'||tag==='FRAME'){
+      try{
+        var r=el.getBoundingClientRect();
+        var doc=el.contentDocument;
+        if(doc){ var f=deep(doc,x-r.left,y-r.top,n+1); if(f) return f; }
+      }catch(e){}
+    }
+    return el;
   }
-  window.scrollBy(0, dy);
+  return deep(document,x,y,0);
+}
+function __dgStack(x,y){
+  var out=[], n=0, root=document;
+  function walk(root,x,y,n){
+    if(!root||n>20) return;
+    var list=[];
+    try{ list=root.elementsFromPoint?root.elementsFromPoint(x,y):[]; }catch(e){ list=[]; }
+    if(!list.length){ var one=__dgPoint(x,y); if(one) list=[one]; }
+    for(var i=0;i<list.length;i++){
+      var el=list[i];
+      if(out.indexOf(el)<0) out.push(el);
+      if(el.shadowRoot) walk(el.shadowRoot,x,y,n+1);
+      var tag=(el.tagName||'').toUpperCase();
+      if(tag==='IFRAME'||tag==='FRAME'){
+        try{
+          var r=el.getBoundingClientRect();
+          var doc=el.contentDocument;
+          if(doc) walk(doc,x-r.left,y-r.top,n+1);
+        }catch(e){}
+      }
+    }
+  }
+  walk(document,x,y,0);
+  return out;
+}
+function __dgEdit(a){
+  if(!a) return false;
+  if(a.isContentEditable) return true;
+  var t=(a.tagName||'').toLowerCase();
+  if(t==='textarea') return !a.readOnly&&!a.disabled;
+  if(t!=='input') return false;
+  var ty=(a.type||'text').toLowerCase();
+  return ['text','search','email','url','tel','password','number',''].indexOf(ty)>=0 && !a.readOnly && !a.disabled;
+}
+function __dgActiveKind(a){
+  if(!a||a===document||a===document.documentElement||a===document.body) return false;
+  var t=(a.tagName||'').toLowerCase();
+  if(['a','button','input','select','textarea','label','summary'].indexOf(t)>=0) return true;
+  if(a.isContentEditable) return true;
+  var role=(a.getAttribute&&a.getAttribute('role')||'').toLowerCase();
+  if(['button','link','menuitem','option','tab','checkbox','switch','radio'].indexOf(role)>=0) return true;
+  if(a.onclick||(typeof a.tabIndex==='number'&&a.tabIndex>=0)) return true;
+  return false;
+}
+function __dgTarget(el,x,y){
+  var n=el;
+  while(n&&n!==document&&n!==document.body){
+    if(__dgActiveKind(n)||__dgEdit(n)) return n;
+    n=n.parentElement||(n.parentNode&&n.parentNode.host)||null;
+  }
+  var stack=__dgStack(x,y);
+  for(var i=0;i<stack.length;i++){ if(__dgActiveKind(stack[i])||__dgEdit(stack[i])) return stack[i]; }
+  return el;
+}
+function __dgFire(el,type,x,y,extra){
+  if(!el) return true;
+  var view=el.ownerDocument&&el.ownerDocument.defaultView||window;
+  var base={bubbles:true,cancelable:true,composed:true,view:view,clientX:x,clientY:y,button:0,buttons:type.indexOf('down')>=0?1:0,pointerId:1,pointerType:'mouse',isPrimary:true,pressure:type.indexOf('down')>=0?0.5:0};
+  if(extra){ for(var k in extra) base[k]=extra[k]; }
+  var ok=true;
+  try{
+    if(type.indexOf('pointer')===0) ok=el.dispatchEvent(new PointerEvent(type,base))&&ok;
+  }catch(e){}
+  try{
+    var mtype=type.replace('pointer','mouse');
+    if(mtype!==type||type.indexOf('mouse')===0){
+      ok=el.dispatchEvent(new MouseEvent(mtype.indexOf('mouse')===0?mtype:type,base))&&ok;
+    }
+  }catch(e){}
+  return ok;
+}
+function __dgCanScroll(el,dx,dy){
+  if(!el) return false;
+  try{
+    var s=getComputedStyle(el);
+    var ox=s.overflowX, oy=s.overflowY;
+    var xok=(ox==='auto'||ox==='scroll'||ox==='overlay')&&el.scrollWidth>el.clientWidth+4;
+    var yok=(oy==='auto'||oy==='scroll'||oy==='overlay')&&el.scrollHeight>el.clientHeight+4;
+    if(dx&&xok) return true;
+    if(dy&&yok) return true;
+    return false;
+  }catch(e){ return false; }
+}
+function __dgScrollChain(start,dx,dy){
+  var ev={bubbles:true,cancelable:true,deltaX:dx,deltaY:dy,deltaMode:0,view:window};
+  var claimed=false;
+  try{ claimed=start&&!start.dispatchEvent(new WheelEvent('wheel',ev)); }catch(e){}
+  if(claimed) return 'wheel';
+  var e=start;
+  while(e&&e!==document&&e!==document.documentElement){
+    if(__dgCanScroll(e,dx,dy)){
+      var bx=e.scrollLeft, by=e.scrollTop;
+      try{ e.scrollBy(dx,dy); }catch(err){}
+      if(e.scrollLeft!==bx||e.scrollTop!==by) return 'el';
+    }
+    e=e.parentElement||(e.parentNode&&e.parentNode.host)||null;
+  }
+  var wx=window.scrollX||0, wy=window.scrollY||0;
+  try{ window.scrollBy(dx,dy); }catch(err){}
   return 'page';
-})($x,$y,$dy);
+}
+"""
+
+    /** Scrollt zuerst per wheel, sonst das scrollbare Element unter dem Zeiger, sonst das Fenster. x/y in CSS-Pixeln. */
+    fun scrollAt(x: Float, y: Float, dx: Int, dy: Int): String = """
+(function(x,y,dx,dy){$POINT
+  var el=__dgPoint(x,y)||document.scrollingElement||document.body;
+  return __dgScrollChain(el,dx,dy);
+})($x,$y,$dx,$dy);
+"""
+
+    fun scrollAt(x: Float, y: Float, dy: Int): String = scrollAt(x, y, 0, dy)
+
+    /** Zeigerbewegung: Hover-Ereignisse, damit Menüs aufklappen. */
+    fun hoverAt(x: Float, y: Float): String = """
+(function(x,y){$POINT
+  var el=__dgPoint(x,y);
+  if(!el) return 'none';
+  __dgFire(el,'pointermove',x,y,{buttons:0,pressure:0});
+  return 'ok';
+})($x,$y);
+"""
+
+    /**
+     * Klick am Zeiger: Pointer- und Maus-Kette, Fokus auf Eingabefelder,
+     * danach click() auf das aktivierbare Ziel (Shadow-DOM und gleich-originige Rahmen).
+     */
+    fun clickAt(x: Float, y: Float): String = """
+(function(x,y){$POINT
+  var el=__dgPoint(x,y);
+  if(!el) return 'none';
+  var target=__dgTarget(el,x,y)||el;
+  var prev=null;
+  try{ prev=document.activeElement; }catch(e){}
+  __dgFire(el,'pointerdown',x,y);
+  if(__dgEdit(target)){
+    try{ target.focus(); }catch(e){}
+  }else if(prev&&__dgEdit(prev)&&prev!==target){
+    try{ prev.blur(); }catch(e){}
+  }
+  __dgFire(el,'pointerup',x,y,{buttons:0,pressure:0});
+  try{ target.click(); }catch(e){
+    try{ target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window,clientX:x,clientY:y,button:0})); }catch(e2){}
+  }
+  if(__dgEdit(target)){ try{ target.focus(); }catch(e){} }
+  return __dgEdit(target)?'edit':'ok';
+})($x,$y);
+"""
+
+    /** Scrollsumme und Fokusziel: "scroll|fokus|0/1" (1 = Eingabefeld). */
+    fun probe(): String = """
+(function(){
+  function sum(w,n){
+    var s=0, d=w.document, el=d.scrollingElement||d.documentElement;
+    if(el) s += (el.scrollTop||0) + (el.scrollLeft||0)*100000;
+    try{
+      var all=d.querySelectorAll('*');
+      for(var i=0;i<all.length && i<400;i++){
+        var e=all[i];
+        if(e.scrollTop||e.scrollLeft) s += (e.scrollTop||0) + (e.scrollLeft||0)*17;
+      }
+    }catch(ex){}
+    try{
+      for(var i=0;i<w.frames.length && n<4;i++){
+        try{ s += sum(w.frames[i], n+1); }catch(ex){}
+      }
+    }catch(ex){}
+    return s;
+  }
+  var a=null, inp=0;
+  try{ a=document.activeElement; }catch(e){}
+  try{
+    if(a && (a.tagName==='IFRAME') && a.contentDocument) a=a.contentDocument.activeElement;
+  }catch(e){}
+  try{
+    var tag=(a&&a.tagName||'').toUpperCase();
+    if(a && (tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||a.isContentEditable)) inp=1;
+  }catch(e){}
+  var id='';
+  try{ id=(a&& (a.id||a.name||a.tagName||''))||''; }catch(e){}
+  return String(sum(window,0))+'|'+id+'|'+inp;
+})();
+"""
+
+    /** Treffer unter dem Zeiger: href, src, Text, getrennt mit ASCII-Unit-Separator. */
+    fun inspectAt(x: Int, y: Int): String = """
+(function(x,y){$POINT
+  var el=__dgPoint(x,y);
+  if(!el) return 'none';
+  var href='', src='', text='';
+  var n=el, hops=0;
+  while(n && hops++<12){
+    try{
+      if(!href){
+        var a=n.closest ? n.closest('a[href]') : null;
+        if(a && a.href) href=String(a.href);
+        else if(n.tagName==='A' && n.href) href=String(n.href);
+      }
+      if(!src){
+        if(n.tagName==='IMG' && n.src) src=String(n.src);
+        else if(n.currentSrc) src=String(n.currentSrc);
+      }
+    }catch(e){}
+    try{ n=n.parentElement||n.parentNode; }catch(e){ break; }
+  }
+  try{ text=((el.alt||el.title||el.textContent||'')+'').replace(/\s+/g,' ').trim().slice(0,80); }catch(e){}
+  if(!href && !src) return 'none';
+  return href+'\t'+src+'\t'+text;
+})($x,$y);
+"""
+
+    fun restoreScroll(y: Int): String = """
+(function(y){
+  try{
+    var d=document.scrollingElement||document.documentElement||document.body;
+    if(d) d.scrollTop=y;
+    window.scrollTo(0,y);
+  }catch(e){}
+})($y);
+"""
+
+    fun scrollY(): String = """
+(function(){
+  try{
+    var d=document.scrollingElement||document.documentElement||document.body;
+    return String((d && d.scrollTop) || window.pageYOffset || 0);
+  }catch(e){ return '0'; }
+})();
+"""
+
+    /** PageUp/PageDown als Tastendruck in die Seite; 'go' wenn nicht abgebrochen. */
+    fun pageKey(name: String): String {
+        val key = if (name == "PageUp") "PageUp" else "PageDown"
+        val code = if (key == "PageUp") 33 else 34
+        return """
+(function(){
+  try{
+    var el=document.activeElement||document.body||document.documentElement;
+    var init={key:'$key',code:'$key',keyCode:$code,which:$code,bubbles:true,cancelable:true};
+    var ev=new KeyboardEvent('keydown',init);
+    var go=el.dispatchEvent(ev);
+    try{ el.dispatchEvent(new KeyboardEvent('keyup',init)); }catch(e){}
+    return go?'go':'stop';
+  }catch(e){ return 'go'; }
+})();
+"""
+    }
+
+    /**
+     * Frühes Seitenskript: Verlauf, neue Fenster, D-Pad-Meta, Themenfarbe, Inline-Video.
+     * Läuft in jedem Dokument (Document-Start).
+     */
+    const val PAGE_AGENT = """
+(function(){
+  if (window.__dgPage) return;
+  window.__dgPage = 1;
+  function bridge(){ try { return window.DGBridge; } catch(e){ return null; } }
+  function tell(kind){
+    try {
+      var b=bridge();
+      if(b && b.pageEvent) b.pageEvent(kind, String(location.href||''), String(document.title||''));
+    } catch(e){}
+  }
+  try {
+    var _push=history.pushState, _rep=history.replaceState;
+    history.pushState=function(){ var r=_push.apply(this, arguments); tell('push'); return r; };
+    history.replaceState=function(){ var r=_rep.apply(this, arguments); tell('replace'); return r; };
+  } catch(e){}
+  window.addEventListener('popstate', function(){ tell('pop'); }, true);
+  window.addEventListener('hashchange', function(){ tell('hash'); }, true);
+
+  function openInApp(url){
+    if(!url) return false;
+    try { var b=bridge(); if(b && b.openTab){ b.openTab(String(url)); return true; } } catch(e){}
+    return false;
+  }
+  try {
+    var _open=window.open;
+    window.open=function(url){
+      if(url && openInApp(url)) return window;
+      try { return _open ? _open.apply(this, arguments) : null; } catch(e){ return null; }
+    };
+  } catch(e){}
+  document.addEventListener('click', function(ev){
+    try {
+      var n=ev.target;
+      var a=null;
+      while(n && !a){
+        if(n.tagName && String(n.tagName).toLowerCase()==='a') a=n;
+        n=n.parentElement||n.parentNode;
+      }
+      if(!a) return;
+      var t=String(a.getAttribute('target')||'').toLowerCase();
+      if(t==='_blank' && a.href && openInApp(a.href)){
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    } catch(e){}
+  }, true);
+
+  function colorOf(v){
+    if(!v) return '';
+    v=String(v).trim();
+    return v;
+  }
+  function theme(){
+    try {
+      var c='';
+      var metas=document.getElementsByTagName('meta');
+      for(var i=0;i<metas.length;i++){
+        var n=String(metas[i].getAttribute('name')||metas[i].getAttribute('property')||'').toLowerCase();
+        if(n==='theme-color' || n==='msapplication-navbutton-color'){
+          c=colorOf(metas[i].getAttribute('content'));
+          if(c) break;
+        }
+      }
+      if(!c){
+        try {
+          var bg=getComputedStyle(document.documentElement).backgroundColor
+              || getComputedStyle(document.body||document.documentElement).backgroundColor;
+          if(bg && bg!=='rgba(0, 0, 0, 0)' && bg!=='transparent') c=bg;
+        } catch(e){}
+      }
+      var b=bridge();
+      if(b && b.pageTheme) b.pageTheme(c||'');
+    } catch(e){}
+  }
+
+  function dpadFromMeta(){
+    try {
+      var metas=document.getElementsByTagName('meta');
+      for(var i=0;i<metas.length;i++){
+        var name=String(metas[i].getAttribute('name')||'').toLowerCase();
+        var content=String(metas[i].getAttribute('content')||'');
+        if(name==='mhub' || name==='dpad' || name==='d-pad' || name==='dpad-navigation' || name==='tv-web-app' || name==='tv-capable'){
+          var b=bridge();
+          if(b && b.pageDpad) b.pageDpad(name+'|'+content);
+          return true;
+        }
+      }
+    } catch(e){}
+    return false;
+  }
+
+  function inlineVideo(v){
+    try {
+      v.setAttribute('playsinline','');
+      v.setAttribute('webkit-playsinline','');
+      v.playsInline=true;
+    } catch(e){}
+  }
+  function videos(){
+    try { document.querySelectorAll('video').forEach(inlineVideo); } catch(e){}
+  }
+
+  function boot(){ dpadFromMeta(); theme(); videos(); }
+  boot();
+  if(document.readyState==='loading'){
+    document.addEventListener('DOMContentLoaded', boot, {once:true});
+  }
+  window.addEventListener('load', boot, {once:true});
+  try {
+    var start=Date.now();
+    var mo=new MutationObserver(function(){
+      dpadFromMeta(); theme(); videos();
+      if(Date.now()-start>15000){ try{ mo.disconnect(); }catch(e){} }
+    });
+    mo.observe(document.documentElement, {subtree:true, childList:true, attributes:true, attributeFilter:['content','name','playsinline']});
+    setTimeout(function(){ try{ mo.disconnect(); }catch(e){} }, 15000);
+  } catch(e){}
+  try {
+    var lastY=0;
+    function report(){
+      try {
+        var d=document.scrollingElement||document.documentElement||document.body;
+        var y=(d && d.scrollTop) || window.pageYOffset || 0;
+        var b=bridge();
+        if(b && b.pageScroll) b.pageScroll(y|0, (y-lastY)|0);
+        lastY=y;
+      } catch(e){}
+    }
+    window.addEventListener('scroll', report, {capture:true, passive:true});
+  } catch(e){}
+})();
 """
 }
