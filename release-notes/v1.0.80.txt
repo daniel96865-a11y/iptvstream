@@ -1,0 +1,7 @@
+IPTVstream 1.0.80
+
+Beim ersten Start kannst du die Anmeldung überspringen: Auf Handy und Fernseher gibt es den Knopf „Ohne Zugang weiter“. Ohne Xtream-Codes oder M3U stehen dir sofort die Freien Sender und der Browser (Beta) zur Verfügung. Beim nächsten Start bleibt die App in der Übersicht und zwingt dich nicht erneut zur Anmeldung.
+
+Bereiche, die einen Anbieter brauchen (Live-TV „Meine Sender“, Filme, Serien und der Programmführer des Anbieters), zeigen einen freundlichen leeren Zustand mit dem Knopf „Zugang hinzufügen“. In den Einstellungen kannst du jederzeit einen Zugang hinterlegen.
+
+Am Fernseher liegt der Überspringen-Knopf oben im Anmeldebildschirm; der erste Fokus bleibt auf „Mit Handy übertragen“, mit Pfeil hoch erreichst du „Ohne Zugang weiter“.

@@ -56,6 +56,8 @@ data class AppSettings(val raw: Map<String, String> = emptyMap()) {
     val categoryDrawer: Boolean get() = get("categories") == "drawer"
     /** Fernseher: Rand gegen Overscan ("small", "normal", "more", "max"). */
     val tvMargin: String get() = get("tv_margin")
+    /** true, wenn die Anmeldung abgeschlossen oder mit „Ohne Zugang weiter“ übersprungen wurde. */
+    val onboardingDone: Boolean get() = raw[SettingsStore.ONBOARDING_DONE] == "1"
 }
 
 class SettingsStore(private val context: Context) {
@@ -96,5 +98,8 @@ class SettingsStore(private val context: Context) {
 
         /** Fernseher: Freie Sender einmalig von Deutsch+Italienisch auf nur Deutsch umgestellt. */
         const val FREE_TV_DE_ONLY = "free_tv_de_only_v1"
+
+        /** Anmeldung erledigt oder ohne Zugang weitergegangen; bestehende Installationen werden gesetzt. */
+        const val ONBOARDING_DONE = "onboarding_done"
     }
 }

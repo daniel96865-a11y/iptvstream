@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package de.dgstudios.iptvstream.tv
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
 
@@ -96,8 +97,10 @@ fun TvMoviesScreen(
     first: FirstFocus,
     onOpen: (String) -> Unit,
     onEscapeUp: () -> Unit,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
 ) {
-    PosterBrowse(vm, settings.categoryDrawer, entry, first, onOpen, onEscapeUp, toItem = { PosterItem(it.streamId, it.name, it.poster, it.rating) }, emptyFav = "Favoriten setzt du in der Detailansicht.")
+    PosterBrowse(vm, settings.categoryDrawer, entry, first, onOpen, onEscapeUp, toItem = { PosterItem(it.streamId, it.name, it.poster, it.rating) }, emptyFav = "Favoriten setzt du in der Detailansicht.", needsAccess = needsAccess, onAddAccess = onAddAccess)
 }
 
 @Composable
@@ -108,8 +111,10 @@ fun TvSeriesScreen(
     first: FirstFocus,
     onOpen: (String) -> Unit,
     onEscapeUp: () -> Unit,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
 ) {
-    PosterBrowse(vm, settings.categoryDrawer, entry, first, onOpen, onEscapeUp, toItem = { PosterItem(it.seriesId, it.name, it.poster, it.rating) }, emptyFav = "Favoriten setzt du in der Detailansicht.")
+    PosterBrowse(vm, settings.categoryDrawer, entry, first, onOpen, onEscapeUp, toItem = { PosterItem(it.seriesId, it.name, it.poster, it.rating) }, emptyFav = "Favoriten setzt du in der Detailansicht.", needsAccess = needsAccess, onAddAccess = onAddAccess)
 }
 
 @Composable
@@ -122,7 +127,27 @@ private fun <T> PosterBrowse(
     onEscapeUp: () -> Unit,
     toItem: (T) -> PosterItem,
     emptyFav: String,
+    needsAccess: Boolean = false,
+    onAddAccess: () -> Unit = {},
 ) {
+    if (needsAccess) {
+        val accessBtn = remember { FocusRequester() }
+        RegisterEntry(entry) {
+            first.pending = false
+            try {
+                accessBtn.requestFocus()
+            } catch (_: IllegalStateException) {
+                onEscapeUp()
+            }
+        }
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxSize(),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            TvAccessNeeded(onAddAccess, accessBtn)
+        }
+        return
+    }
     val cats by vm.categories.collectAsStateWithLifecycle()
     val selected by vm.selectedCategory.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()

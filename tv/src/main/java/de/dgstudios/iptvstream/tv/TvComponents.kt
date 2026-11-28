@@ -1,5 +1,7 @@
 package de.dgstudios.iptvstream.tv
 
+import de.dgstudios.iptvstream.core.data.Onboarding
+
 import de.dgstudios.iptvstream.core.ui.ui
 import de.dgstudios.iptvstream.core.ui.scrollToItemSafe
 
@@ -256,7 +258,14 @@ fun TvTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun TvEmpty(title: String, message: String? = null, busy: Boolean = false) {
+fun TvEmpty(
+    title: String,
+    message: String? = null,
+    busy: Boolean = false,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    actionFocus: androidx.compose.ui.focus.FocusRequester? = null,
+) {
     val s = LocalAppStyle.current
     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -269,8 +278,23 @@ fun TvEmpty(title: String, message: String? = null, busy: Boolean = false) {
                 Spacer(Modifier.height(6.dp))
                 Text(message, color = s.onSurfaceDim, fontSize = 17.sp)
             }
+            if (action != null && onAction != null) {
+                Spacer(Modifier.height(20.dp))
+                TvButton(action, onAction, requester = actionFocus)
+            }
         }
     }
+}
+
+@Composable
+fun TvAccessNeeded(onAddAccess: () -> Unit, actionFocus: androidx.compose.ui.focus.FocusRequester? = null) {
+    TvEmpty(
+        title = Onboarding.EMPTY_TITLE,
+        message = Onboarding.EMPTY_MESSAGE,
+        action = Onboarding.ADD_ACCESS,
+        onAction = onAddAccess,
+        actionFocus = actionFocus,
+    )
 }
 
 /** Einzeiliger Status für Synchronisierung und EPG (nur sichtbar, wenn etwas läuft oder fehlschlägt). */

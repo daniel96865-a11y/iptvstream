@@ -1,4 +1,5 @@
 package de.dgstudios.iptvstream.tv
+import de.dgstudios.iptvstream.core.data.Onboarding
 
 import de.dgstudios.iptvstream.core.ui.ui
 import androidx.activity.compose.BackHandler
@@ -150,11 +151,13 @@ fun TvApp(mainVm: MainViewModel = viewModel()) {
                 composable("home") {
                     TvHome(
                         mainVm = mainVm,
+                        loaded = active.loaded,
                         profile = active.profile,
                         onPlay = { nav.navigate("player") },
                         onMovie = { nav.navigate("movie/$it") },
                         onSeries = { nav.navigate("series/$it") },
                         onProfiles = { nav.navigate("profiles") },
+                        onAddAccess = { nav.navigate("profile_edit/0") },
                     )
                 }
                 composable("movie/{id}") {
@@ -190,17 +193,26 @@ fun TvApp(mainVm: MainViewModel = viewModel()) {
 @Composable
 private fun TvHome(
     mainVm: MainViewModel,
+    loaded: Boolean,
     profile: ProfileEntity?,
     onPlay: () -> Unit,
     onMovie: (String) -> Unit,
     onSeries: (String) -> Unit,
     onProfiles: () -> Unit,
+    onAddAccess: () -> Unit,
 ) {
     val settings by mainVm.settings.collectAsStateWithLifecycle()
     val s = settings ?: AppSettings()
 
-    if (profile == null) {
-        TvProfileForm(mainVm = mainVm, profileId = 0L, first = true, onDone = {})
+    if (!loaded) return
+    if (Onboarding.shouldShow(true, s.onboardingDone)) {
+        TvProfileForm(
+            mainVm = mainVm,
+            profileId = 0L,
+            first = true,
+            onDone = {},
+            onSkip = { mainVm.continueWithoutAccess() },
+        )
         return
     }
 
@@ -210,6 +222,8 @@ private fun TvHome(
     val searchVm: SearchViewModel = viewModel()
     val sync by mainVm.sync.collectAsStateWithLifecycle()
     val epg by mainVm.epg.collectAsStateWithLifecycle()
+    val profiles by mainVm.profiles.collectAsStateWithLifecycle()
+    val needsAccess = !Onboarding.hasProvider(profiles)
 
     var tab by rememberSaveable { mutableStateOf(TvTab.LIVE) }
     val entry = remember { EntryHandle() }
@@ -308,11 +322,11 @@ private fun TvHome(
                     }
                 }
                 when (tab) {
-                    TvTab.LIVE -> TvLiveScreen(liveVm, mainVm, s, entry, first, onPlay, escapeToTab)
-                    TvTab.MOVIES -> TvMoviesScreen(moviesVm, s, entry, first, onMovie, escapeToTab)
-                    TvTab.SERIES -> TvSeriesScreen(seriesVm, s, entry, first, onSeries, escapeToTab)
+                    TvTab.LIVE -> TvLiveScreen(liveVm, mainVm, s, entry, first, onPlay, escapeToTab, onAddAccess)
+                    TvTab.MOVIES -> TvMoviesScreen(moviesVm, s, entry, first, onMovie, escapeToTab, needsAccess, onAddAccess)
+                    TvTab.SERIES -> TvSeriesScreen(seriesVm, s, entry, first, onSeries, escapeToTab, needsAccess, onAddAccess)
                     TvTab.SEARCH -> TvSearchScreen(searchVm, s, entry, onPlay, onMovie, onSeries)
-                    TvTab.SETTINGS -> TvSettingsScreen(mainVm, s, entry, onProfiles)
+                    TvTab.SETTINGS -> TvSettingsScreen(mainVm, s, entry, onProfiles, onAddAccess)
                 }
             }
         }

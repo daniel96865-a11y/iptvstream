@@ -7,6 +7,7 @@ import de.dgstudios.iptvstream.core.container
 import de.dgstudios.iptvstream.core.data.Cat
 import de.dgstudios.iptvstream.core.data.EpgState
 import de.dgstudios.iptvstream.core.data.LiveRequest
+import de.dgstudios.iptvstream.core.data.Onboarding
 import de.dgstudios.iptvstream.core.data.SyncState
 import de.dgstudios.iptvstream.core.data.db.ProfileEntity
 import de.dgstudios.iptvstream.core.data.db.ProfileType
@@ -40,6 +41,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val autoStart: StateFlow<LiveRequest?> = _autoStart
     private var startedFor: Long? = null
 
+    /** True: Live-TV-Bereich „Meine Sender“ ist gewählt, auch wenn noch kein Anbieter-Profil existiert. */
+    private val _preferProviderLive = MutableStateFlow(false)
+    val preferProviderLive: StateFlow<Boolean> = _preferProviderLive
+
     init {
         viewModelScope.launch {
             c.active.filter { it.loaded }.collect { a ->
@@ -56,17 +61,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (channel != null) _autoStart.value = LiveRequest(p.id, Cat.ALL, channel.streamId)
                 if (p.type != ProfileType.FREE) {
                     c.settings.set(SettingsStore.LAST_PROVIDER_PROFILE, p.id.toString())
+                    _preferProviderLive.value = true
+                } else if (!_preferProviderLive.value) {
+                    _preferProviderLive.value = false
                 }
             }
         }
         viewModelScope.launch {
             migrateTvFreeLanguages()
-            ensureFreeProfile()
+            migrateOnboardingDone()
+            if (c.settings.current().onboardingDone) ensureFreeProfile()
         }
     }
 
     fun consumeAutoStart() {
         _autoStart.value = null
+    }
+
+    /** Überspringt die Anmeldung: Freie Sender und Browser sind nutzbar, der nächste Start bleibt in der App. */
+    fun continueWithoutAccess() {
+        viewModelScope.launch {
+            c.settings.set(SettingsStore.ONBOARDING_DONE, "1")
+            _preferProviderLive.value = false
+            val freeId = ensureFreeProfile()
+            c.settings.set(SettingsStore.ACTIVE_PROFILE, freeId.toString())
+        }
     }
 
     fun set(key: String, value: String) {
@@ -88,12 +107,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (error != null) return error
         val id = c.repo.saveProfile(p)
         c.settings.set(SettingsStore.ACTIVE_PROFILE, id.toString())
+        c.settings.set(SettingsStore.ONBOARDING_DONE, "1")
+        _preferProviderLive.value = p.type != ProfileType.FREE
         c.repo.launchSync(id)
         return null
     }
 
     fun deleteProfile(id: Long) {
-        viewModelScope.launch { c.repo.deleteProfile(id) }
+        viewModelScope.launch {
+            c.repo.deleteProfile(id)
+            if (c.settings.current().onboardingDone) {
+                val freeId = ensureFreeProfile()
+                if (c.active.value.profile == null) {
+                    c.settings.set(SettingsStore.ACTIVE_PROFILE, freeId.toString())
+                }
+            }
+        }
     }
 
     fun reloadContent() {
@@ -116,6 +145,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             c.settings.remove(SettingsStore.channelHiddenKey(id))
             val prefix = SettingsStore.channelOrderPrefix(id)
             raw.keys.filter { it.startsWith(prefix) }.forEach { c.settings.remove(it) }
+        }
+    }
+
+    /** Vorhandene Installationen nicht zurück auf die Anmeldung schicken. */
+    private suspend fun migrateOnboardingDone() {
+        if (c.settings.getRaw(SettingsStore.ONBOARDING_DONE) != null) return
+        if (Onboarding.markDoneForExistingInstall(c.repo.allProfiles().isNotEmpty())) {
+            c.settings.set(SettingsStore.ONBOARDING_DONE, "1")
         }
     }
 
@@ -158,6 +195,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Wechselt mit einem Tipp zwischen Anbieter und Freien Sendern. */
     fun switchLiveSource(wantFree: Boolean) {
         viewModelScope.launch {
+            _preferProviderLive.value = !wantFree
             val all = c.repo.allProfiles()
             if (wantFree) {
                 val cur = c.active.value.profile

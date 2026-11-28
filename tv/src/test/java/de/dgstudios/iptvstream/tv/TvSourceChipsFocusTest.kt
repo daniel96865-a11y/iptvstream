@@ -80,7 +80,7 @@ class TvSourceChipsFocusTest {
     }
 
     @Test
-    fun onlyFreeChipWithoutProvider() {
+    fun mineChipReachableWithoutProvider() {
         lateinit var focus: SourceBarFocus
         lateinit var input: InputModeManager
         rule.setContent {
@@ -96,6 +96,6 @@ class TvSourceChipsFocusTest {
         rule.runOnIdle { input.requestInputMode(InputMode.Keyboard); focus.free.requestFocus() }
         rule.onNodeWithText("Freie Sender").assertIsFocused()
         rule.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
-        rule.onNodeWithText("Freie Sender").assertIsFocused()
+        rule.onNodeWithText("Meine Sender").assertIsFocused()
     }
 }
