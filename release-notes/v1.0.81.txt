@@ -1,0 +1,7 @@
+IPTVstream 1.0.81
+
+Im Browser (Beta) auf dem Fernseher bleibt die Adressleiste auf einer Seite versteckt. Sie erscheint, wenn du Pfeil hoch etwa 800 ms gedrückt hältst — mit oder ohne Zeiger und auch auf Seiten mit eigener D-Pad-Steuerung — oder die Menü-Taste drückst. Der Fokus liegt dann direkt im Adressfeld. Kurzes Drücken steuert weiter. Verlässt der Fokus die Leiste (Pfeil runter oder Zurück), verschwindet sie sofort.
+
+Beim ersten Öffnen auf dem Fernseher erscheint eine Tastenübersicht, die du mit OK schließt. Du kannst sie über das Browser-Menü „Tasten-Hilfe“ und in den Einstellungen wieder öffnen.
+
+Am Handy gibt es diese Übersicht nicht. Die Adressleiste bleibt auf einer geöffneten Seite ausgeblendet, auch beim Laden und normalen Scrollen. Sie erscheint erst, wenn die Seite bereits ganz oben steht und du noch einmal nach unten ziehst, oder per Wischgeste vom oberen Rand. Die Startseite zeigt die Leiste weiter. Sobald du wieder in die Seite scrollst oder sie verlässt, verschwindet sie.
