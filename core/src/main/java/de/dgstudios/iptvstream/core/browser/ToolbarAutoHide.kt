@@ -16,10 +16,10 @@ object ToolbarAutoHide {
     fun isPageAtTop(scrollY: Int, canScrollUp: Boolean): Boolean = scrollY <= 0 || !canScrollUp
 
     /**
-     * Zeiger am oberen Rand und Seite oben: immer in die Adressleiste,
-     * ohne 120-ms-Prüfung und unabhängig von kleinen Scrollzuckern.
+     * Zeiger am oberen Rand und Seite oben: die versteckte Leiste darf
+     * sichtbar werden, der Fokus bleibt aber auf der Seite.
      */
-    fun shouldEnterAddressBar(cursorAtTop: Boolean, pageAtTop: Boolean): Boolean =
+    fun shouldRevealBar(cursorAtTop: Boolean, pageAtTop: Boolean): Boolean =
         cursorAtTop && pageAtTop
 
     fun canHide(

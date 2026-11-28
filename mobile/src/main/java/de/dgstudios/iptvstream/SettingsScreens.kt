@@ -248,8 +248,8 @@ private fun SettingsRows(
     onChange: (String, String) -> Unit,
     onAction: (String) -> Unit,
 ) {
-    // „Bildschirmrand (nur TV)“ betrifft nur den Fernseher.
-    section.items.filterNot { it.id == "tv_margin" }.forEachIndexed { i, def ->
+    // „Bildschirmrand (nur TV)“ und die Tasten-Hilfe gelten nur am Fernseher.
+    section.items.filterNot { it.id == "tv_margin" || it.id == "browser_key_help" }.forEachIndexed { i, def ->
         if (i > 0) {
             Box(Modifier.fillMaxWidth().height(1.dp).padding(horizontal = 18.dp).background(Color.White.copy(alpha = 0.08f)))
         }

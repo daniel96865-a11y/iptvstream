@@ -15,10 +15,10 @@ class ToolbarAutoHideTest {
     }
 
     @Test
-    fun cursorAtTopAndPageAtTopAlwaysOpensAddressBar() {
-        assertTrue(ToolbarAutoHide.shouldEnterAddressBar(cursorAtTop = true, pageAtTop = true))
-        assertFalse(ToolbarAutoHide.shouldEnterAddressBar(cursorAtTop = true, pageAtTop = false))
-        assertFalse(ToolbarAutoHide.shouldEnterAddressBar(cursorAtTop = false, pageAtTop = true))
+    fun cursorAtTopAndPageAtTopRevealsBarWithoutFocus() {
+        assertTrue(ToolbarAutoHide.shouldRevealBar(cursorAtTop = true, pageAtTop = true))
+        assertFalse(ToolbarAutoHide.shouldRevealBar(cursorAtTop = true, pageAtTop = false))
+        assertFalse(ToolbarAutoHide.shouldRevealBar(cursorAtTop = false, pageAtTop = true))
     }
 
     @Test

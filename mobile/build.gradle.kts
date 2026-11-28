@@ -46,8 +46,8 @@ android {
         minSdk = 24
         // Play verlangt für Handy-Apps seit 31.08.2026 API 36, für Android TV reicht 34.
         targetSdk = 36
-        versionCode = 111
-        versionName = "1.0.80"
+        versionCode = 116
+        versionName = "1.0.81"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

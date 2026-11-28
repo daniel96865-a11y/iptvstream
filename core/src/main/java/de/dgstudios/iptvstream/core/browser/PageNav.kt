@@ -110,9 +110,9 @@ object PageNav {
     }
 
     /**
-     * Nach [EDGE_WAIT_MS]: Wenn sich weder Scrollsumme noch Fokus geändert haben,
-     * der Druck keine Wiederholung war, kein Eingabefeld aktiv ist und die Seite
-     * nicht selbst die Pfeiltasten will, gilt der obere Rand als erreicht.
+     * Früher: nach [EDGE_WAIT_MS] ohne Scroll- oder Fokusänderung in die Adressleiste.
+     * Das löste ungewollte Sprünge aus und ist ab 1.0.81 abgeschaltet.
+     * In die Leiste kommt man nur über die Menü-Taste oder langes Halten von Pfeil hoch.
      */
     fun shouldJumpToAddressBar(
         elapsedMs: Long,
@@ -120,11 +120,7 @@ object PageNav {
         after: Probe,
         isRepeat: Boolean,
         dpadPage: Boolean,
-    ): Boolean {
-        if (dpadPage || isRepeat || before.inInput || after.inInput) return false
-        if (elapsedMs < EDGE_WAIT_MS) return false
-        return before.scroll == after.scroll && before.focus == after.focus
-    }
+    ): Boolean = false
 
     fun parseProbe(raw: String?): Probe {
         val s = jsString(raw)?.trim() ?: return Probe(0, "", false)

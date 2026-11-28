@@ -23,16 +23,11 @@ class PageNavTest {
     }
 
     @Test
-    fun jumpToAddressBarNeeds120msAndNoChange() {
+    fun jumpToAddressBarIsDisabled() {
         val p = PageNav.Probe(10, "BODY", false)
         assertFalse(PageNav.shouldJumpToAddressBar(50, p, p, isRepeat = false, dpadPage = false))
-        assertTrue(PageNav.shouldJumpToAddressBar(120, p, p, isRepeat = false, dpadPage = false))
-        assertTrue(PageNav.shouldJumpToAddressBar(200, p, p, isRepeat = false, dpadPage = false))
-        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p, isRepeat = true, dpadPage = false))
-        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p, isRepeat = false, dpadPage = true))
-        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p.copy(inInput = true), isRepeat = false, dpadPage = false))
-        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p.copy(scroll = 11), isRepeat = false, dpadPage = false))
-        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p.copy(focus = "A"), isRepeat = false, dpadPage = false))
+        assertFalse(PageNav.shouldJumpToAddressBar(120, p, p, isRepeat = false, dpadPage = false))
+        assertFalse(PageNav.shouldJumpToAddressBar(200, p, p, isRepeat = false, dpadPage = false))
     }
 
     @Test
