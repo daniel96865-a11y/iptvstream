@@ -137,10 +137,7 @@ class BrowserActivity : ComponentActivity() {
         updateNav()
         toolbarMode = false
         setWebTakesFocus(true)
-        if (tv) {
-            cancelIdleHide()
-            ui.setBarVisible(false, animate = false)
-        }
+        hideContentBar()
         web.requestFocus()
     }
 
@@ -196,11 +193,7 @@ class BrowserActivity : ComponentActivity() {
         web.isFocusableInTouchMode = true
         if (fresh) web.addJavascriptInterface(Bridge(), "DGBridge")
         web.setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-                lastTap = System.currentTimeMillis()
-                val top = 48f * resources.displayMetrics.density
-                if (e.y <= top) showAppBar(focusAddress = false) else onUserInput()
-            }
+            onWebTouch(e)
             false
         }
         web.setOnScrollChangeListener { _, _, y, _, oldY -> onPageScrolled(oldY, y) }
@@ -323,7 +316,7 @@ class BrowserActivity : ComponentActivity() {
                 cursorEnabled = true
                 applyCursorVisibility()
             }
-            showAppBar(focusAddress = false)
+            hideContentBar()
             ui.tintBar(null)
             pageBarColor = null
             if (BrowserUrl.isWeb(url)) tabs.remember(url!!, view.title.orEmpty())
@@ -563,10 +556,7 @@ class BrowserActivity : ComponentActivity() {
         web.loadUrl(url)
         toolbarMode = false
         setWebTakesFocus(true)
-        if (tv) {
-            cancelIdleHide()
-            ui.setBarVisible(false, animate = false)
-        }
+        hideContentBar()
         web.requestFocus()
     }
 
@@ -736,11 +726,9 @@ class BrowserActivity : ComponentActivity() {
         m.add(0, 2, 1, "Neu laden").isEnabled = web.url != null
         m.add(0, 8, 2, "Startseite")
         if (tabs.size > 1) m.add(0, 10, 3, "Offene Seiten (${tabs.size})")
-        m.add(0, 11, 4, "Leiste automatisch ausblenden").apply { isCheckable = true; isChecked = prefs.autoHideBar }
         m.add(0, 3, 5, "Werbeblocker").apply { isCheckable = true; isChecked = prefs.adblock }
         m.add(0, 4, 4, "Video sofort im Vollbild").apply { isCheckable = true; isChecked = prefs.autoFullscreen }
         m.add(0, 9, 5, "Sicheres DNS: " + secureDnsLabel())
-        m.add(0, 12, 5, "Tasten-Hilfe")
         m.add(0, 5, 6, "Filterlisten aktualisieren")
         m.add(0, 6, 7, "Browserdaten löschen")
         m.add(0, 7, 8, "Browser schließen")
@@ -756,8 +744,6 @@ class BrowserActivity : ComponentActivity() {
                 8 -> resetToStart()
                 9 -> showSecureDnsDialog()
                 10 -> showTabs()
-                11 -> toggleAutoHideBar()
-                12 -> showKeyHelp()
             }
             true
         }
@@ -1056,7 +1042,7 @@ class BrowserActivity : ComponentActivity() {
         if (tv) return
         cancelIdleHide()
         ui.setBarVisible(true, animate = true)
-        if (canAutoHide()) scheduleIdleHide()
+        // Handy: nach dem Überziehen bleibt die Leiste, bis in die Seite gescrollt oder sie verlassen wird.
     }
 
     private fun scheduleIdleHide() {
@@ -1076,28 +1062,22 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun onUserInput() {
-        if (ui.startPage.visibility == View.VISIBLE || customView != null || pageFullscreen) return
-        // TV: Zeiger am Rand, Scrollen oder Eingabe blenden die Leiste nicht mehr ein.
-        if (tv) return
-        if (!prefs.autoHideBar) {
-            ui.setBarVisible(true, animate = false)
-            return
-        }
-        if (cursorAtTop() || toolbarInteractive()) {
-            showAppBar(focusAddress = false)
-            return
-        }
-        scheduleIdleHide()
+        // TV und Handy: Tippen, Scrollen oder Eingabe blenden die Leiste nicht von selbst ein.
     }
 
     private fun onPageScrolled(oldY: Int, y: Int) {
         if (tv) return
         val dy = y - oldY
-        if (ToolbarAutoHide.hideOnScrollDown(canAutoHide(), dy)) {
+        if (AddressBarPull.shouldHideOnScroll(
+                dy,
+                ui.startPage.visibility == View.VISIBLE,
+                toolbarInteractive(),
+                customView != null || pageFullscreen,
+            )
+        ) {
             cancelIdleHide()
+            toolbarMode = false
             ui.setBarVisible(false, animate = true)
-        } else if (ToolbarAutoHide.showOnScrollUp(prefs.autoHideBar, ui.startPage.visibility == View.VISIBLE, customView != null || pageFullscreen, dy, ToolbarAutoHide.isPageAtTop(y, web.canScrollVertically(-1)))) {
-            showAppBar(focusAddress = false)
         }
     }
 
@@ -1117,7 +1097,63 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    /** Inhaltsseite: Leiste sofort verstecken (Startseite bleibt sichtbar). */
+    private fun hideContentBar() {
+        if (ui.startPage.visibility == View.VISIBLE) return
+        cancelIdleHide()
+        toolbarMode = false
+        ui.setBarVisible(false, animate = false)
+    }
+
+    private var pullDownY = 0f
+    private var pullAtTopOnDown = false
+    private var pullTracking = false
+
+    private fun pageAtTop(): Boolean =
+        pageAtTopOverrideForTest
+            ?: ToolbarAutoHide.isPageAtTop(web.scrollY, web.canScrollVertically(-1))
+
+    /** Touch auf der WebView: am Handy Überziehen am oberen Rand blendet die Leiste ein. Events werden nicht verbraucht. */
+    private fun onWebTouch(e: MotionEvent) {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) lastTap = System.currentTimeMillis()
+        if (tv) return
+        val density = resources.displayMetrics.density
+        val pullPx = AddressBarPull.PULL_DP * density
+        val edgePx = AddressBarPull.EDGE_DP * density
+        val start = ui.startPage.visibility == View.VISIBLE
+        val full = customView != null || pageFullscreen
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pullDownY = e.y
+                pullAtTopOnDown = pageAtTop()
+                pullTracking = true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!pullTracking) return
+                val pull = e.y - pullDownY
+                if (AddressBarPull.shouldShow(pullAtTopOnDown, pullDownY, pull, pullPx, edgePx, start, full)) {
+                    showAppBar(focusAddress = false)
+                } else if (ui.barVisible && AddressBarPull.shouldHideOnSwipeIntoPage(start, toolbarInteractive(), full, -pull, pullPx)) {
+                    cancelIdleHide()
+                    toolbarMode = false
+                    ui.setBarVisible(false, animate = true)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pullTracking = false
+        }
+    }
+
     // Für Tests
+    internal var pageAtTopOverrideForTest: Boolean? = null
+    internal fun dispatchWebTouchForTest(action: Int, y: Float) {
+        val t = SystemClock.uptimeMillis()
+        val ev = MotionEvent.obtain(t, t, action, 20f, y, 0)
+        onWebTouch(ev)
+        ev.recycle()
+    }
+    internal fun onPageScrolledForTest(oldY: Int, y: Int) = onPageScrolled(oldY, y)
+    internal fun hideContentBarForTest() = hideContentBar()
+    internal fun showStartForTest() = showStart()
     internal fun cursorPosition(): Pair<Float, Float> = ui.cursor.cx to ui.cursor.cy
     internal fun addressField(): View = ui.address
     internal fun closeButton(): View = ui.close
@@ -1713,7 +1749,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun maybeShowKeyHelp() {
-        if (prefs.keyHelpShown) return
+        if (!tv || prefs.keyHelpShown) return
         showKeyHelp()
     }
 

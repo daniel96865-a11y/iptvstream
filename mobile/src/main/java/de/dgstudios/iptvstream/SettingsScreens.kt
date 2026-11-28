@@ -81,7 +81,6 @@ import de.dgstudios.iptvstream.core.settings.ChoiceDef
 import de.dgstudios.iptvstream.core.settings.InfoDef
 import de.dgstudios.iptvstream.core.settings.SettingDef
 import de.dgstudios.iptvstream.core.settings.SettingsSchema
-import de.dgstudios.iptvstream.core.browser.BrowserKeyHelp
 import de.dgstudios.iptvstream.core.container
 import de.dgstudios.iptvstream.core.ui.LocalAppStyle
 import de.dgstudios.iptvstream.core.update.installedVersionName
@@ -177,7 +176,6 @@ fun SettingsScreen(mainVm: MainViewModel, settings: AppSettings, bottomPad: Dp, 
                         "reset_order" -> mainVm.resetLiveOrder()
                         "epg_refresh" -> mainVm.refreshEpg()
                         "check_update" -> context.container.updates.checkNow()
-                        "browser_key_help" -> BrowserKeyHelp.showAsDialog(context, tv = false)
                     }
                 },
             )
@@ -250,8 +248,8 @@ private fun SettingsRows(
     onChange: (String, String) -> Unit,
     onAction: (String) -> Unit,
 ) {
-    // „Bildschirmrand (nur TV)“ betrifft nur den Fernseher.
-    section.items.filterNot { it.id == "tv_margin" }.forEachIndexed { i, def ->
+    // „Bildschirmrand (nur TV)“ und die Tasten-Hilfe gelten nur am Fernseher.
+    section.items.filterNot { it.id == "tv_margin" || it.id == "browser_key_help" }.forEachIndexed { i, def ->
         if (i > 0) {
             Box(Modifier.fillMaxWidth().height(1.dp).padding(horizontal = 18.dp).background(Color.White.copy(alpha = 0.08f)))
         }

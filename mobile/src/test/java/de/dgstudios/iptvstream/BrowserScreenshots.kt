@@ -34,15 +34,27 @@ class BrowserScreenshots {
         maxPercentDifference = 1.0,
     )
 
-    private fun shot(config: DeviceConfig, url: String = "", imeDp: Int = 0) {
+    private fun shot(config: DeviceConfig, url: String = "", imeDp: Int = 0, barVisible: Boolean = true) {
         paparazzi.unsafeUpdateConfig(deviceConfig = config)
         val ctx = paparazzi.context
         val d = ctx.resources.displayMetrics.density
         val status = (24 * d).toInt()
         val nav = (24 * d).toInt()
         val ui = BrowserChrome(ctx, tv = false)
-        ui.attachWeb(View(ctx))
-        ui.startPage.bringToFront()
+        val page = TextView(ctx).apply {
+            text = "Beispielseite\n\nArtikelanfang. Die Adressleiste ist ausgeblendet, bis man am oberen Rand nach unten zieht."
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setPadding((20 * d).toInt(), (28 * d).toInt(), (20 * d).toInt(), (20 * d).toInt())
+            setBackgroundColor(0xFF152033.toInt())
+        }
+        ui.attachWeb(if (barVisible) View(ctx) else page)
+        if (barVisible) {
+            ui.startPage.bringToFront()
+        } else {
+            ui.startPage.visibility = View.GONE
+            ui.setBarVisible(false, animate = false)
+        }
         ui.setStatus("Werbeblocker an · 92.764 Regeln · eingebauter Stand\nEasyList, EasyList Germany, Peter Lowe")
         if (url.isNotEmpty()) ui.address.setText(url)
         ui.setBlocked(12)
@@ -90,29 +102,13 @@ class BrowserScreenshots {
     fun gross411x891MitAdresse() = shot(LARGE, url = "https://www.tagesschau.de/inland/innenpolitik/beispiel-artikel-100.html")
 
     @Test
-    fun klein360x800GrosseSchrift() = shot(SMALL.copy(fontScale = 1.3f), url = "https://duckduckgo.com/?q=wetter+morgen")
+    fun klein360x800GrosseSchrift() = shot(SMALL.copy(fontScale = 1.3f), url = "https://duckduckgo.com/?q=wetter+morgen", barVisible = false)
+
+    @Test
+    fun seiteOhneLeiste() = shot(SMALL, url = "https://www.tagesschau.de/", barVisible = false)
 
     @Test
     fun klein360x800MitTastatur() = shot(SMALL, url = "wetter", imeDp = 280)
-
-    @Test
-    fun tastenHilfe() {
-        paparazzi.unsafeUpdateConfig(deviceConfig = SMALL)
-        val ctx = paparazzi.context
-        val ui = BrowserChrome(ctx, tv = false)
-        ui.attachWeb(View(ctx))
-        ui.startPage.bringToFront()
-        ui.setStatus("Werbeblocker an · 92.764 Regeln · eingebauter Stand\nEasyList, EasyList Germany, Peter Lowe")
-        val w = 1080
-        val h = 2400
-        ui.root.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        ui.root.layout(0, 0, w, h)
-        ui.showKeyHelp(tv = false) {}
-        paparazzi.snapshot(ui.root)
-    }
 
     @Test
     fun untereLeisteMitBrowser() {

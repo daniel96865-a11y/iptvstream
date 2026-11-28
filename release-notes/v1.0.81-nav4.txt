@@ -1,0 +1,7 @@
+IPTVstream 1.0.81-nav4 (Testversion)
+
+Am Handy erscheint die Tasten-Hilfe nicht mehr, weder beim ersten Öffnen des Browsers noch über das Menü oder die Einstellungen. Die Übersicht bleibt nur am Fernseher.
+
+Die Adressleiste im Handy-Browser ist auf einer geöffneten Seite standardmäßig ausgeblendet – auch beim Laden und beim normalen Scrollen. Sie erscheint erst, wenn die Seite bereits ganz oben steht und du noch einmal nach unten ziehst (Überziehen am oberen Rand). Auf Seiten, die selbst scrollen, reicht eine Wischgeste vom oberen Fensterrand. Sobald du wieder in die Seite scrollst oder sie verlässt, verschwindet die Leiste. Die Startseite zeigt die Leiste weiter, damit du eine Adresse eingeben kannst. Ein Neuladen per Ziehen (Pull-to-Refresh) wird dabei nicht ausgelöst.
+
+Am Fernseher bleibt das Verhalten von 1.0.81-nav3 unverändert.
