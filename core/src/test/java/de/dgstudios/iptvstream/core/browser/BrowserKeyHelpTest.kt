@@ -11,7 +11,8 @@ class BrowserKeyHelpTest {
         val text = BrowserKeyHelp.lines(tv = true).joinToString(" | ") { it.key + ": " + it.meaning }
         assertTrue(text.contains("Pfeil hoch halten"))
         assertTrue(text.contains("800"))
-        assertTrue(text.contains("kurzes Drücken"))
+        assertTrue(text.contains("kurz drücken"))
+        assertTrue(text.contains("jedem Modus"))
         assertTrue(text.contains("Menü-Taste"))
         assertTrue(text.contains("Zurück"))
         assertTrue(text.contains("die Leiste verschwindet"))

@@ -136,6 +136,11 @@ class BrowserActivity : ComponentActivity() {
         setAddress(web.url)
         updateNav()
         toolbarMode = false
+        setWebTakesFocus(true)
+        if (tv) {
+            cancelIdleHide()
+            ui.setBarVisible(false, animate = false)
+        }
         web.requestFocus()
     }
 
@@ -519,6 +524,18 @@ class BrowserActivity : ComponentActivity() {
         ui.address.setOnFocusChangeListener { v, has ->
             if (has) v.post { if (ui.address.hasFocus()) ui.address.selectAll() }
         }
+        ui.root.viewTreeObserver.addOnGlobalFocusChangeListener { _, now ->
+            if (!tv || !toolbarMode || focusingToolbar) return@addOnGlobalFocusChangeListener
+            if (ui.startPage.visibility == View.VISIBLE) return@addOnGlobalFocusChangeListener
+            if (now != null && isInToolbar(now)) return@addOnGlobalFocusChangeListener
+            ui.root.post {
+                if (!tv || !toolbarMode || focusingToolbar) return@post
+                if (ui.startPage.visibility == View.VISIBLE) return@post
+                val f = focusedView()
+                if (f != null && isInToolbar(f)) return@post
+                enterPointer()
+            }
+        }
         // Klick (Tipp oder OK) markiert alles und öffnet die Tastatur. Vorher verhinderte der eigene Klick-Handler,
         // dass Android am TV bei OK die Tastatur öffnet.
         ui.address.setOnClickListener { openAddressInput() }
@@ -826,6 +843,8 @@ class BrowserActivity : ComponentActivity() {
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK && handleBackKey(event)) return true
+        // Pfeil hoch früh abfangen, bevor WebView oder die Seite die Taste bekommt.
+        if (tv && swallowUpHold(event)) return true
         if (tv && handleTvKey(event)) return true
         return super.dispatchKeyEvent(event)
     }
@@ -935,18 +954,13 @@ class BrowserActivity : ComponentActivity() {
             }
         }
 
-        // Zeiger aus: Pfeile und OK gehen in die Seite. Kurzes Pfeil hoch springt
-        // nie in die Adressleiste; langes Halten oben schon (außer D-Pad-Seiten).
+        // Zeiger aus oder D-Pad-Seite: Pfeile und OK gehen sofort in die Seite.
+        // Langes Pfeil hoch wird oben in dispatchKeyEvent gezählt und öffnet die Leiste.
         if (pointerMode() && !cursorEnabled) {
-            if (!autoDpad && cmd == TvRemote.Cmd.UP) {
-                if (down && e.repeatCount == 0) startUpHold()
-                if (!down) cancelUpHold()
-            } else {
-                cancelUpHold()
-            }
             if (!web.hasFocus()) web.requestFocus()
             web.dispatchKeyEvent(e)
-            if (pageIsAtTop() && cmd == TvRemote.Cmd.UP) showAppBar(focusAddress = false) else onUserInput()
+            webKeyEventsForTest++
+            onUserInput()
             return true
         }
 
@@ -999,12 +1013,6 @@ class BrowserActivity : ComponentActivity() {
         }
 
         // Zeiger-Modus: Seite ist offen und der Fokus liegt nicht in der Leiste.
-        if (cmd == TvRemote.Cmd.UP) {
-            if (down && e.repeatCount == 0) startUpHold()
-            if (!down) cancelUpHold()
-        } else {
-            cancelUpHold()
-        }
         if (!act) return true
         if (!web.hasFocus()) web.requestFocus()
         // Ein Knopf der Leiste hält noch den Fokus (WebView nimmt ihn nicht): Leiste nicht versehentlich bedienen.
@@ -1044,8 +1052,8 @@ class BrowserActivity : ComponentActivity() {
             enterToolbar()
             return
         }
-        // TV: während einer Seite bleibt die Leiste versteckt, bis Menü oder langes Pfeil hoch sie öffnen.
-        if (tv && ui.startPage.visibility != View.VISIBLE) return
+        // TV: sichtbar nur mit Fokus in der Leiste (enterToolbar) oder auf der Startseite (showStart).
+        if (tv) return
         cancelIdleHide()
         ui.setBarVisible(true, animate = true)
         if (canAutoHide()) scheduleIdleHide()
@@ -1053,7 +1061,7 @@ class BrowserActivity : ComponentActivity() {
 
     private fun scheduleIdleHide() {
         cancelIdleHide()
-        if (!prefs.autoHideBar) return
+        if (tv || !prefs.autoHideBar) return
         val r = Runnable {
             idleHide = null
             if (canAutoHide()) ui.setBarVisible(false, animate = true)
@@ -1083,6 +1091,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     private fun onPageScrolled(oldY: Int, y: Int) {
+        if (tv) return
         val dy = y - oldY
         if (ToolbarAutoHide.hideOnScrollDown(canAutoHide(), dy)) {
             cancelIdleHide()
@@ -1094,6 +1103,10 @@ class BrowserActivity : ComponentActivity() {
 
     private fun toggleAutoHideBar() {
         prefs.autoHideBar = !prefs.autoHideBar
+        if (tv) {
+            toast(if (prefs.autoHideBar) "Leiste blendet sich automatisch aus" else "Leiste bleibt sichtbar")
+            return
+        }
         if (prefs.autoHideBar) {
             toast("Leiste blendet sich automatisch aus")
             onUserInput()
@@ -1111,7 +1124,21 @@ class BrowserActivity : ComponentActivity() {
     internal fun isBarVisible(): Boolean = ui.barVisible
     internal fun hideBarForTest() {
         cancelIdleHide()
+        toolbarMode = false
         ui.setBarVisible(false, animate = false)
+    }
+    internal var webKeyEventsForTest = 0
+        private set
+    internal fun isCursorEnabled(): Boolean = cursorEnabled
+    internal fun setCursorEnabledForTest(on: Boolean) {
+        if (cursorEnabled != on) toggleCursor()
+    }
+    internal fun enableAutoDpadForTest() {
+        autoDpad = true
+        if (cursorEnabled) {
+            cursorEnabled = false
+            applyCursorVisibility()
+        }
     }
     internal fun placeCursorAtTopForTest() {
         val c = ui.cursor
@@ -1147,6 +1174,7 @@ class BrowserActivity : ComponentActivity() {
 
     private fun enterPointer() {
         toolbarMode = false
+        focusingToolbar = false
         hideKeyboard()
         ui.address.clearFocus()
         setWebTakesFocus(true)
@@ -1156,11 +1184,12 @@ class BrowserActivity : ComponentActivity() {
         }
         web.requestFocus()
         applyCursorVisibility()
-        onUserInput()
+        if (!tv) onUserInput()
     }
 
     private fun enterToolbar(focus: View = ui.address) {
         toolbarMode = true
+        focusingToolbar = true
         cancelIdleHide()
         cancelUpHold()
         cancelAddressJump()
@@ -1170,6 +1199,7 @@ class BrowserActivity : ComponentActivity() {
         ui.setBarVisible(true, animate = false)
         applyCursorVisibility()
         focusAddressBar(focus)
+        ui.root.post { focusingToolbar = false }
     }
 
     /** Fokus fest und sichtbar ins Adressfeld (oder einen anderen Leisten-Knopf) setzen. */
@@ -1255,7 +1285,7 @@ class BrowserActivity : ComponentActivity() {
                     ),
                     null,
                 )
-                if (s.scrollDy > 0 && canAutoHide()) {
+                if (!tv && s.scrollDy > 0 && canAutoHide()) {
                     cancelIdleHide()
                     ui.setBarVisible(false, animate = true)
                 } else {
@@ -1498,6 +1528,45 @@ class BrowserActivity : ComponentActivity() {
     private var upHoldDownAt = 0L
     private var upHoldOpened = false
     private var upHoldTick: Runnable? = null
+    private var focusingToolbar = false
+
+    /** Langes Pfeil hoch darf die Leiste öffnen: Seite offen, nicht schon in der Leiste. */
+    private fun canUpHoldOpenBar(): Boolean {
+        if (!tv || toolbarMode) return false
+        if (ui.startPage.visibility == View.VISIBLE || web.url == null) return false
+        if (customView != null || pageFullscreen) return false
+        if (inputDialog?.isShowing == true || sslDialog?.isShowing == true) return false
+        return true
+    }
+
+    /**
+     * ACTION_DOWN und Wiederholungen vor [AddressBarHold.LONG_MS] sofort durchreichen.
+     * Erst nach durchgehendem Halten die Leiste öffnen und die restlichen Ereignisse dieser Taste schlucken.
+     * @return true = Ereignis nicht weitergeben
+     */
+    private fun swallowUpHold(e: KeyEvent): Boolean {
+        val up = e.keyCode == KeyEvent.KEYCODE_DPAD_UP
+        val down = e.action == KeyEvent.ACTION_DOWN
+        if (upHoldOpened) {
+            if (up && !down) {
+                upHoldOpened = false
+                cancelUpHold()
+                return true
+            }
+            return up
+        }
+        if (!up) {
+            if (down && e.repeatCount == 0) cancelUpHold()
+            return false
+        }
+        if (!canUpHoldOpenBar()) {
+            cancelUpHold()
+            return false
+        }
+        if (down && e.repeatCount == 0) startUpHold()
+        if (!down) cancelUpHold()
+        return false
+    }
 
     private fun startUpHold() {
         cancelUpHold()
@@ -1509,7 +1578,7 @@ class BrowserActivity : ComponentActivity() {
     private fun tickUpHold() {
         val run = Runnable {
             upHoldTick = null
-            if (isFinishing || isDestroyed || upHoldOpened || !pointerMode()) return@Runnable
+            if (isFinishing || isDestroyed || upHoldOpened || !canUpHoldOpenBar()) return@Runnable
             val held = SystemClock.uptimeMillis() - upHoldDownAt
             when (AddressBarHold.decide(down = true, heldMs = held, alreadyOpened = upHoldOpened)) {
                 AddressBarHold.Action.OPEN -> {
@@ -1518,7 +1587,7 @@ class BrowserActivity : ComponentActivity() {
                     enterToolbar()
                 }
                 AddressBarHold.Action.PROGRESS -> {
-                    ui.cursor.setHoldProgress(AddressBarHold.progress(held))
+                    if (cursorEnabled) ui.cursor.setHoldProgress(AddressBarHold.progress(held))
                     scheduleUpHoldTick()
                 }
                 AddressBarHold.Action.NONE -> {

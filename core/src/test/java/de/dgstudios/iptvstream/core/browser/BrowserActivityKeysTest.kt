@@ -186,12 +186,13 @@ class BrowserActivityKeysTest {
         ShadowSystemClock.advanceBy(400, TimeUnit.MILLISECONDS)
         ShadowLooper.idleMainLooper()
         assertFalse("Wiederholen vor 800 ms öffnet nicht", a.addressField().isFocused)
-        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
-        ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS + 50, TimeUnit.MILLISECONDS)
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 8))
+        ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS - 400 + 50, TimeUnit.MILLISECONDS)
         ShadowLooper.idleMainLooper()
         assertTrue("langes Pfeil hoch öffnet die Adresse", a.addressField().isFocused)
         assertTrue(a.isBarVisible())
         a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
@@ -238,6 +239,76 @@ class BrowserActivityKeysTest {
         press(a, KeyEvent.KEYCODE_DPAD_LEFT)
         assertTrue("links vom Adressfeld liegt Neu laden", a.reloadButton().isFocused)
         assertTrue(a.isBarVisible())
+    }
+
+
+    private fun holdUpUntilOpen(a: BrowserActivity) {
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 0))
+        ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS + 50, TimeUnit.MILLISECONDS)
+        ShadowLooper.idleMainLooper()
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+        ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun longUpOpensBarWithCursorOff() {
+        val a = launch()
+        a.setCursorEnabledForTest(false)
+        assertFalse(a.isCursorEnabled())
+        assertFalse(a.isBarVisible() || a.addressField().isFocused)
+        val before = a.webKeyEventsForTest
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 0))
+        assertTrue("ACTION_DOWN geht sofort an die Seite", a.webKeyEventsForTest > before)
+        assertFalse(a.addressField().isFocused)
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 2))
+        ShadowSystemClock.advanceBy(400, TimeUnit.MILLISECONDS)
+        ShadowLooper.idleMainLooper()
+        assertFalse("vor 800 ms bleibt die Leiste zu", a.isBarVisible())
+        ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS - 400 + 50, TimeUnit.MILLISECONDS)
+        ShadowLooper.idleMainLooper()
+        assertTrue("ohne Zeiger öffnet langes Hoch die Adresse", a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
+        val afterOpen = a.webKeyEventsForTest
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, repeat = 12))
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+        ShadowLooper.idleMainLooper()
+        assertEquals("nach dem Öffnen keine weiteren Events an die Seite", afterOpen, a.webKeyEventsForTest)
+        assertTrue(a.addressField().isFocused)
+    }
+
+    @Test
+    fun longUpOpensBarOnDpadPageAndShortUpIsNotSwallowed() {
+        val a = launch()
+        a.enableAutoDpadForTest()
+        assertFalse(a.isCursorEnabled())
+        val before = a.webKeyEventsForTest
+        press(a, KeyEvent.KEYCODE_DPAD_UP)
+        assertFalse("kurzes Hoch auf D-Pad-Seite öffnet nicht", a.isBarVisible() || a.addressField().isFocused)
+        assertTrue("kurzes Hoch geht unverzögert an die Seite", a.webKeyEventsForTest >= before + 2)
+        holdUpUntilOpen(a)
+        assertTrue("langes Hoch öffnet auch auf D-Pad-Seiten", a.addressField().isFocused)
+        assertTrue(a.isBarVisible())
+    }
+
+    @Test
+    fun barOpensAndHidesImmediatelyRepeatedlyWithAndWithoutCursor() {
+        val a = launch()
+        for (cursorOn in listOf(true, false)) {
+            a.setCursorEnabledForTest(cursorOn)
+            repeat(3) {
+                holdUpUntilOpen(a)
+                assertTrue("offen, Zeiger=$cursorOn", a.isBarVisible())
+                assertTrue(a.addressField().isFocused)
+                press(a, KeyEvent.KEYCODE_DPAD_DOWN)
+                assertFalse("sofort versteckt, Zeiger=$cursorOn", a.isBarVisible())
+                assertFalse(a.addressField().isFocused)
+            }
+            // zweiter Weg: Menü, dann Zurück
+            press(a, KeyEvent.KEYCODE_MENU)
+            assertTrue(a.isBarVisible() && a.addressField().isFocused)
+            press(a, KeyEvent.KEYCODE_BACK)
+            assertFalse(a.isBarVisible() || a.addressField().isFocused)
+        }
     }
 
     @Test

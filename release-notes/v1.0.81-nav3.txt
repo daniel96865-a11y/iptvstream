@@ -1,0 +1,7 @@
+IPTVstream 1.0.81-nav3 (Testversion)
+
+TV-Browser: Pfeil hoch etwa 800 ms durchgehend halten öffnet die Adressleiste in jedem Modus — mit Zeiger, ohne Zeiger und auf Seiten mit eigener D-Pad-Steuerung. Der Fokus liegt dann sichtbar im Adressfeld. Die Taste wird früh abgefangen, bevor die Seite sie bekommt: kurzes Drücken und Wiederholung unter 800 ms gehen sofort an Seite oder Zeiger, erst das durchgehende Halten öffnet die Leiste.
+
+Die Leiste ist am Fernseher nur sichtbar, wenn der Fokus in ihr liegt oder du auf der Startseite bist. Verlässt der Fokus sie (Pfeil runter oder Zurück), verschwindet sie sofort. Seitenladen, Scrollen, Zeiger am Rand und Timer blenden sie nicht mehr ein oder aus.
+
+Die Menü-Taste bleibt ein zweiter Weg in die Leiste. Am Handy ändert sich das Ein- und Ausblenden nicht.
