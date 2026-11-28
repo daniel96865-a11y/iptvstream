@@ -235,6 +235,7 @@ object SettingsSchema {
                     "Kategorien und Sender wieder in der ursprünglichen Reihenfolge",
                 ),
                 ActionDef("check_update", "Nach Updates suchen"),
+                ActionDef("browser_key_help", "Tasten-Hilfe", "Übersicht der Tasten und Gesten im Browser (Beta)"),
                 InfoDef("language", "App-Sprache", "Deutsch"),
                 InfoDef("version", "Version", "1.0.13"),
             ),

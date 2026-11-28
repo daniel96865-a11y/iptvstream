@@ -9,10 +9,12 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -20,15 +22,19 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Fernbedienung im TV-Browser: Tasten aus allen Quellen bewegen den Zeiger, OK klickt bzw. öffnet die Tastatur. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class BrowserActivityKeysTest {
-    private fun launch(url: String? = "http://192.168.1.20:8080/"): BrowserActivity {
-        BrowserSession.clear(RuntimeEnvironment.getApplication())
+    private fun launch(url: String? = "http://192.168.1.20:8080/", showHelp: Boolean = false): BrowserActivity {
+        val app = RuntimeEnvironment.getApplication()
+        BrowserSession.clear(app)
         BrowserHolder.discard()
-        val i = Intent(RuntimeEnvironment.getApplication(), BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_TV, true)
+        app.getSharedPreferences(BrowserPrefs.FILE, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(BrowserKeyHelp.PREF, !showHelp).commit()
+        val i = Intent(app, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_TV, true)
         if (url != null) i.data = Uri.parse(url)
         val a = Robolectric.buildActivity(BrowserActivity::class.java, i).setup().get()
         ShadowLooper.idleMainLooper()
@@ -49,10 +55,9 @@ class BrowserActivityKeysTest {
         ShadowLooper.idleMainLooper()
     }
 
-    /** Zeiger an den oberen Rand und ein Pfeil hoch: sofort in die Adressleiste, ohne 120-ms-Wartezeit. */
+    /** Bewusst in die Adressleiste: Menü-Taste. */
     private fun goToAddressBar(a: BrowserActivity) {
-        a.placeCursorAtTopForTest()
-        press(a, KeyEvent.KEYCODE_DPAD_UP)
+        press(a, KeyEvent.KEYCODE_MENU)
     }
 
     @Test
@@ -128,7 +133,7 @@ class BrowserActivityKeysTest {
     }
 
     @Test
-    fun upFromPageTopGoesToToolbarAndDownBack() {
+    fun menuOpensAddressBarAndDownReturnsToPage() {
         val a = launch()
         goToAddressBar(a)
         assertTrue(a.addressField().isFocused)
@@ -150,26 +155,64 @@ class BrowserActivityKeysTest {
     }
 
     @Test
-    fun upAtTopAlwaysOpensAddressBarEvenWhenScrollLooksPossible() {
+    fun shortUpAtTopDoesNotEnterAddressBar() {
         val a = launch()
         a.placeCursorAtTopForTest()
-        // Genau ein Pfeil hoch, ohne 120 ms zu warten: Leiste sichtbar, Fokus in der Adresse.
-        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
-        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
-        ShadowLooper.idleMainLooper()
-        assertTrue("Adresse nach Pfeil hoch", a.addressField().isFocused)
-        assertTrue("Leiste sichtbar", a.isBarVisible())
-        press(a, KeyEvent.KEYCODE_DPAD_DOWN)
-        assertTrue("Pfeil runter verlässt die Adresse", !a.addressField().isFocused)
         a.hideBarForTest()
-        assertTrue(!a.isBarVisible())
-        press(a, KeyEvent.KEYCODE_BACK)
-        assertTrue("Zurück blendet die Adresse ein", a.addressField().isFocused)
+        press(a, KeyEvent.KEYCODE_DPAD_UP)
+        assertFalse("kurzes Pfeil hoch darf nicht in die Adresse", a.addressField().isFocused)
+        assertTrue("Leiste darf sichtbar werden, ohne Fokus", a.isBarVisible())
+    }
+
+    @Test
+    fun longUpAtTopOpensAddressBar() {
+        val a = launch()
+        a.placeCursorAtTopForTest()
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
+        ShadowSystemClock.advanceBy(AddressBarHold.LONG_MS + 50, TimeUnit.MILLISECONDS)
+        ShadowLooper.idleMainLooper()
+        assertTrue("langes Pfeil hoch öffnet die Adresse", a.addressField().isFocused)
         assertTrue(a.isBarVisible())
-        press(a, KeyEvent.KEYCODE_DPAD_DOWN)
+        a.dispatchKeyEvent(key(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+    }
+
+    @Test
+    fun menuOpensAddressBarEvenWhenHidden() {
+        val a = launch()
         a.hideBarForTest()
         press(a, KeyEvent.KEYCODE_MENU)
         assertTrue("Menü öffnet die Adresse", a.addressField().isFocused)
         assertTrue(a.isBarVisible())
+    }
+
+    @Test
+    fun backFromBarReturnsToPageAndBackOnPageLeavesBrowser() {
+        val a = launch()
+        goToAddressBar(a)
+        assertTrue(a.addressField().isFocused)
+        press(a, KeyEvent.KEYCODE_BACK)
+        assertFalse("Zurück in der Leiste geht zur Seite", a.addressField().isFocused)
+        assertFalse(a.isFinishing)
+        a.hideBarForTest()
+        press(a, KeyEvent.KEYCODE_BACK)
+        assertFalse("Zurück bei versteckter Leiste öffnet nicht die Adresse", a.addressField().isFocused)
+        // Falls die WebView schon Verlauf hat, geht Zurück darin zurück und schließt nicht.
+        val start = launch(url = null)
+        press(start, KeyEvent.KEYCODE_BACK)
+        assertTrue("auf der Startseite schließt Zurück den Browser", start.isFinishing)
+    }
+
+    @Test
+    fun keyHelpOpensOnceAndClosesWithOk() {
+        val a = launch(showHelp = true)
+        ShadowLooper.idleMainLooper()
+        assertTrue("beim ersten Öffnen sichtbar", a.isKeyHelpVisible())
+        press(a, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertFalse(a.isKeyHelpVisible())
+        a.showKeyHelpForTest()
+        assertTrue(a.isKeyHelpVisible())
+        press(a, KeyEvent.KEYCODE_BACK)
+        assertFalse(a.isKeyHelpVisible())
+        assertFalse("Zurück schließt nur die Übersicht, nicht den Browser", a.isFinishing)
     }
 }

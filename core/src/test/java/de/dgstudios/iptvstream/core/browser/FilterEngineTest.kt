@@ -181,9 +181,11 @@ class CursorNavTest {
     }
 
     @Test
-    fun topOfPageGoesToToolbar() {
+    fun topOfPageRevealsBarButDoesNotEnterToolbar() {
         val s = CursorNav.move(100f, 30f, 0, -1, 20f, 1000f, 600f, 40f, pageAtTop = true)
-        assertEquals(CursorNav.Kind.TO_TOOLBAR, s.kind)
+        assertEquals(CursorNav.Kind.REVEAL_BAR, s.kind)
+        val towardTop = CursorNav.move(100f, 80f, 0, -1, 20f, 1000f, 600f, 40f, pageAtTop = true)
+        assertEquals(CursorNav.Kind.MOVE, towardTop.kind)
     }
 
     @Test

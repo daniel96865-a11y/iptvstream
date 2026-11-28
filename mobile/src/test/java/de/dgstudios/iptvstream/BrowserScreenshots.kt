@@ -96,6 +96,25 @@ class BrowserScreenshots {
     fun klein360x800MitTastatur() = shot(SMALL, url = "wetter", imeDp = 280)
 
     @Test
+    fun tastenHilfe() {
+        paparazzi.unsafeUpdateConfig(deviceConfig = SMALL)
+        val ctx = paparazzi.context
+        val ui = BrowserChrome(ctx, tv = false)
+        ui.attachWeb(View(ctx))
+        ui.startPage.bringToFront()
+        ui.setStatus("Werbeblocker an · 92.764 Regeln · eingebauter Stand\nEasyList, EasyList Germany, Peter Lowe")
+        val w = 1080
+        val h = 2400
+        ui.root.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+        )
+        ui.root.layout(0, 0, w, h)
+        ui.showKeyHelp(tv = false) {}
+        paparazzi.snapshot(ui.root)
+    }
+
+    @Test
     fun untereLeisteMitBrowser() {
         paparazzi.snapshot {
             AppTheme(AppSettings(), isTv = false) {

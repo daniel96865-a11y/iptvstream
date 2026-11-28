@@ -30,6 +30,11 @@ class BrowserPrefs(ctx: Context) {
         get() = sp.getString("secure_dns_url", "") ?: ""
         set(v) = sp.edit().putString("secure_dns_url", v).apply()
 
+    /** Tastenübersicht beim ersten Öffnen schon gezeigt. */
+    var keyHelpShown: Boolean
+        get() = sp.getBoolean(BrowserKeyHelp.PREF, false)
+        set(v) = sp.edit().putBoolean(BrowserKeyHelp.PREF, v).apply()
+
     var lastUrl: String
         get() = sp.getString("last_url", "") ?: ""
         set(v) = sp.edit().putString("last_url", v).apply()

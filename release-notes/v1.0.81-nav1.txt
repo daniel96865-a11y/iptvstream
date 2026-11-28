@@ -1,0 +1,11 @@
+IPTVstream 1.0.81-nav1 (Testversion)
+
+TV-Browser: Ein kurzes Pfeil hoch springt nicht mehr in die Adressleiste. Es bewegt nur den Zeiger oder scrollt die Seite. Ganz oben passiert nichts weiter, höchstens kommt die versteckte Leiste wieder sichtbar, ohne den Fokus zu stehlen.
+
+In die Adressleiste kommst du bewusst: mit der Menü-Taste oder indem du Pfeil hoch etwa eine halbe Sekunde hältst (ein Fortschrittsring am Zeiger zeigt das an). Pfeil hoch halten wirkt, wenn Zeiger und Seite schon oben sind; weiter unten bleibt das Halten normales Scrollen.
+
+Zurück geht im Verlauf eine Seite zurück und öffnet nicht mehr die Leiste. In der Leiste führen Zurück und Pfeil runter zurück zur Seite. Auf der ersten Seite schließt Zurück den Browser wie gewohnt.
+
+Beim ersten Öffnen erscheint eine Tastenübersicht (schwarz, kräftige Farben), die du mit OK schließt. Du kannst sie jederzeit über das Browser-Menü „Tasten-Hilfe“ und in den Einstellungen wieder öffnen. Am Handy gibt es eine passende Übersicht für die Gesten dort.
+
+Die D-Pad-Erkennung für Seiten mit eigener Fernbedienung (mhub=dpad) und die übrige Steuerung aus 1.0.79 bleiben.

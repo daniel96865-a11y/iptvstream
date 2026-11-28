@@ -50,6 +50,7 @@ import de.dgstudios.iptvstream.core.data.FreeTv
 import de.dgstudios.iptvstream.core.ui.profileSubtitle
 import de.dgstudios.iptvstream.core.data.db.ProfileEntity
 import de.dgstudios.iptvstream.core.data.db.ProfileType
+import de.dgstudios.iptvstream.core.browser.BrowserKeyHelp
 import de.dgstudios.iptvstream.core.container
 import de.dgstudios.iptvstream.core.settings.ActionDef
 import de.dgstudios.iptvstream.core.settings.AppSettings
@@ -147,6 +148,7 @@ fun TvSettingsScreen(mainVm: MainViewModel, settings: AppSettings, entry: EntryH
                             "reset_order" -> mainVm.resetLiveOrder()
                             "epg_refresh" -> mainVm.refreshEpg()
                             "check_update" -> context.container.updates.checkNow()
+                            "browser_key_help" -> BrowserKeyHelp.showAsDialog(context, tv = true)
                         }
                     },
                 )

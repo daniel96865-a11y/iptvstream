@@ -2,7 +2,7 @@ package de.dgstudios.iptvstream.core.browser
 
 /** Reine Logik für den Fernbedienungs-Zeiger (testbar ohne Gerät). */
 object CursorNav {
-    enum class Kind { MOVE, SCROLL, TO_TOOLBAR }
+    enum class Kind { MOVE, SCROLL, REVEAL_BAR }
 
     data class Step(
         val kind: Kind,
@@ -21,7 +21,8 @@ object CursorNav {
     /**
      * Ein Druck auf eine Pfeiltaste. Am Rand wird gescrollt (überschüssiger Weg);
      * der Zeiger bleibt am Rand. Ganz oben auf einer Seite, die nicht weiter nach
-     * oben kann, geht der Fokus in die Adressleiste.
+     * oben kann, wird die Leiste höchstens sichtbar, ohne den Fokus zu stehlen.
+     * In die Adressleiste geht es nur über die Menü-Taste oder langes Halten von Pfeil hoch.
      */
     fun move(
         x: Float, y: Float, dx: Int, dy: Int, step: Float,
@@ -38,7 +39,7 @@ object CursorNav {
         val ny = y + dy * step
         return when {
             dy < 0 && ny < edge -> if (pageAtTop && y <= edge) {
-                Step(Kind.TO_TOOLBAR, x, y)
+                Step(Kind.REVEAL_BAR, x, y.coerceAtLeast(0f))
             } else if (pageAtTop) {
                 Step(Kind.MOVE, x, ny.coerceAtLeast(0f))
             } else {

@@ -81,6 +81,7 @@ import de.dgstudios.iptvstream.core.settings.ChoiceDef
 import de.dgstudios.iptvstream.core.settings.InfoDef
 import de.dgstudios.iptvstream.core.settings.SettingDef
 import de.dgstudios.iptvstream.core.settings.SettingsSchema
+import de.dgstudios.iptvstream.core.browser.BrowserKeyHelp
 import de.dgstudios.iptvstream.core.container
 import de.dgstudios.iptvstream.core.ui.LocalAppStyle
 import de.dgstudios.iptvstream.core.update.installedVersionName
@@ -176,6 +177,7 @@ fun SettingsScreen(mainVm: MainViewModel, settings: AppSettings, bottomPad: Dp, 
                         "reset_order" -> mainVm.resetLiveOrder()
                         "epg_refresh" -> mainVm.refreshEpg()
                         "check_update" -> context.container.updates.checkNow()
+                        "browser_key_help" -> BrowserKeyHelp.showAsDialog(context, tv = false)
                     }
                 },
             )

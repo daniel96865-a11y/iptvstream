@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -307,6 +308,27 @@ class BrowserChrome(private val ctx: Context, val tv: Boolean) {
         barBox.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
+    private var keyHelp: View? = null
+
+    fun isKeyHelpVisible(): Boolean = keyHelp?.visibility == View.VISIBLE && keyHelp?.parent != null
+
+    fun showKeyHelp(tv: Boolean, onClose: () -> Unit) {
+        hideKeyHelp()
+        val v = BrowserKeyHelp.createView(ctx, tv) {
+            hideKeyHelp()
+            onClose()
+        }
+        keyHelp = v
+        root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        v.bringToFront()
+        v.requestFocus()
+    }
+
+    fun hideKeyHelp() {
+        keyHelp?.let { root.removeView(it) }
+        keyHelp = null
+    }
+
     companion object {
 
         /** Schwarz-Weiß-Oberfläche (Einstellung „Schwarz-Weiß“); die Webseite selbst bleibt unverändert. */
@@ -327,7 +349,25 @@ class CursorView(ctx: Context) : View(ctx) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 2f * d }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (BrowserChrome.ACCENT and 0x00FFFFFF) or 0x88000000.toInt(); style = Paint.Style.FILL }
+    private val holdArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFD60A.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 4f * d
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val holdTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66FFFFFF
+        style = Paint.Style.STROKE
+        strokeWidth = 4f * d
+    }
+    private val holdLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFD60A.toInt()
+        textSize = 14f * d
+        textAlign = Paint.Align.LEFT
+        isFakeBoldText = true
+    }
     private var pressed = false
+    private var holdProgress = 0f
 
     init {
         isFocusable = false
@@ -339,6 +379,13 @@ class CursorView(ctx: Context) : View(ctx) {
         invalidate()
         postDelayed({ pressed = false; invalidate() }, 150)
     }
+
+    fun setHoldProgress(p: Float) {
+        holdProgress = p.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    fun clearHoldProgress() = setHoldProgress(0f)
 
     fun moveTo(x: Float, y: Float) {
         cx = x
@@ -362,6 +409,13 @@ class CursorView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         if (pressed) c.drawCircle(cx, cy, 22 * d, ring)
+        if (holdProgress > 0f) {
+            val r = 26f * d
+            val box = RectF(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(box, -90f, 360f, false, holdTrack)
+            c.drawArc(box, -90f, 360f * holdProgress, false, holdArc)
+            c.drawText("Adressleiste", cx + r + 8f * d, cy + 5f * d, holdLabel)
+        }
         val s = d * 1.6f
         val p = Path().apply {
             moveTo(cx, cy); lineTo(cx, cy + 18 * s); lineTo(cx + 4.5f * s, cy + 13.5f * s)
