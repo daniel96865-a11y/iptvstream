@@ -1,0 +1,4 @@
+IPTVstream 1.0.78
+
+Der Player-Puffer und der Anschluss nach einer unterbrochenen Live-Verbindung laufen flüssiger: Die Sendung springt nicht auf schon Gesehenes zurück, der Puffer bleibt beim Anschluss voll, und bei einer neuen Zeitachse bleibt derselbe Decoder. Live-TS wird gleichmäßig weitergelesen, damit die Verbindung nicht durch lange Lesepausen endet.
+Unter Einstellungen → Design gibt es optional den Schwarz-Weiß-Modus (Standard: aus). Logos und Poster bleiben farbig.
