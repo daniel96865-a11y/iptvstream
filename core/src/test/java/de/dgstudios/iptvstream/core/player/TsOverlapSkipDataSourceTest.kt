@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSpec
 import android.net.Uri
+import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.PTS_HZ
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.UNSET
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsAhead
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsMs
@@ -11,6 +12,7 @@ import de.dgstudios.iptvstream.core.player.TsOverlapSkipDataSource.Companion.TS_
 import de.dgstudios.iptvstream.core.player.TsOverlapSkipDataSource.Companion.TS_SYNC
 import de.dgstudios.iptvstream.core.player.TsOverlapSkipDataSource.Companion.readPesPts
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -173,6 +175,68 @@ class TsOverlapSkipDataSourceTest {
         )
     }
 
+    @Test fun longSameClockPrerollIsDroppedNotRemapped() {
+        val step = measuredStepPts()
+        val longTs = stitch(ts, step, 4) // etwa 40 s
+        val join = LiveTsJoin()
+        readAll(longTs, join)
+        val last = join.lastPts()
+        join.arm(sameStream = true)
+        // Dieselbe 40-s-Datei noch einmal: Vorlauf länger als die alten 20 s.
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(longTs), join)
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        assertFalse("30–40 s Vorlauf auf derselben Uhr darf nicht als neue Zeitachse gelten", join.remapped())
+        assertEquals("schon gesehener Vorlauf darf nicht an den Player", UNSET, src.firstDeliveredPts)
+        assertTrue(src.skippedPackets > 10)
+        assertEquals(last, join.lastPts())
+    }
+
+    @Test fun longSameClockPrerollThenNewTailIsJoined() {
+        val step = measuredStepPts()
+        val oldTs = stitch(ts, step, 4)
+        val newTs = stitch(ts, step, 4, start = 1) // 30 s Überlappung, 10 s neu
+        val join = LiveTsJoin()
+        readAll(oldTs, join)
+        val last = join.lastPts()
+        join.arm(sameStream = true)
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(newTs), join)
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        assertTrue(join.joined())
+        assertFalse(join.remapped())
+        assertTrue(src.firstDeliveredPts != UNSET && ptsAhead(src.firstDeliveredPts, last) >= -PTS_HZ / 10)
+        assertNoPtsRewind(join)
+    }
+
+    @Test fun newClockBurstPrerollIsNotReplayedWhenBufferHealthy() {
+        var now = 0L
+        val join = LiveTsJoin()
+        readAll(ts, join)
+        val last = join.lastPts()
+        join.arm(sameStream = true, bufferedMs = 8_000)
+        val half = ts.size / 2 / TS_PACKET * TS_PACKET
+        val shift = 3L * 3600 * 90_000
+        val preroll = TsClockAlign.shiftAll(ts.copyOf(half), shift)
+        val tail = TsClockAlign.shiftAll(ts.copyOfRange(half, ts.size), shift)
+        val src = TsOverlapSkipDataSource(
+            SwitchDataSource(preroll, tail) { now += 500 },
+            join,
+            clock = { now },
+        )
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        assertTrue("neue Zeitachse bleibt im selben Strom", join.remapped())
+        assertTrue("Vorlauf-Schub muss verworfen werden", src.skippedPackets > 10)
+        assertTrue(src.firstDeliveredPts != UNSET)
+        val gap = ptsMs(ptsAhead(src.firstDeliveredPts, last))
+        assertTrue("erste durchgereichte PTS liegt knapp hinter dem alten Ende (Lücke $gap ms)", gap in 0L..80L)
+        assertNoPtsRewind(join)
+    }
+
     @Test fun ac3PrivateStreamPtsIsRead() {
         val pts = 90_000L * 12 + 1234
         val pkt = pesPacket(streamId = 0xBD, pts = pts)
@@ -259,6 +323,64 @@ class TsOverlapSkipDataSourceTest {
         pkt[16] = u(pts shr 7)
         pkt[17] = u((pts and 0x7FL) shl 1 or 1)
         return pkt
+    }
+
+    private fun measuredStepPts(): Long {
+        val probe = LiveTsJoin()
+        readAll(ts, probe)
+        val first = firstPts(ts)
+        val span = ptsAhead(probe.lastPts(), first)
+        return span.coerceAtLeast(PTS_HZ) + PTS_HZ / 10
+    }
+
+    private fun firstPts(data: ByteArray): Long {
+        var i = 0
+        while (i + TS_PACKET <= data.size) {
+            val pts = readPesPts(data.copyOfRange(i, i + TS_PACKET))
+            if (pts != UNSET) return pts
+            i += TS_PACKET
+        }
+        return UNSET
+    }
+
+    private fun stitch(unit: ByteArray, stepPts: Long, copies: Int, start: Int = 0): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (i in start until start + copies) out.write(TsClockAlign.shiftAll(unit, i * stepPts))
+        return out.toByteArray()
+    }
+
+    private class SwitchDataSource(
+        private val first: ByteArray,
+        private val second: ByteArray,
+        private val onSwitch: () -> Unit,
+    ) : androidx.media3.datasource.DataSource {
+        private var data = first
+        private var pos = 0
+        private var switched = false
+        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+        override fun open(dataSpec: DataSpec): Long {
+            data = first
+            pos = 0
+            switched = false
+            return first.size.toLong()
+        }
+        override fun getUri() = Uri.EMPTY
+        override fun close() {}
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (pos >= data.size) {
+                if (!switched) {
+                    switched = true
+                    onSwitch()
+                    data = second
+                    pos = 0
+                }
+            }
+            if (pos >= data.size) return C.RESULT_END_OF_INPUT
+            val n = minOf(length, data.size - pos)
+            System.arraycopy(data, pos, buffer, offset, n)
+            pos += n
+            return n
+        }
     }
 
     private fun pid(data: ByteArray, i: Int): Int =

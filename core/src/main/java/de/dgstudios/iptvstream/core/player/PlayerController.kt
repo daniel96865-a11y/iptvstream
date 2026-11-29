@@ -351,7 +351,7 @@ class PlayerController(
                 enabled = { seamlessLive && !chainBlocked },
                 stallEnabled = { stallReconnectLive },
                 takeStallKick = { stallKick.getAndSet(false).also { if (it) lastEndWasKick = true } },
-                onReopen = { liveJoin.arm(sameStream = true) },
+                onReopen = { liveJoin.arm(sameStream = true, bufferedMs = bufferedMs.get()) },
                 reopenMaxDelayMs = { CHAIN_DELAY_MS },
                 shouldWaitBeforeReopen = { bufferedMs.get() > CHAIN_EARLY_BUFFER_MS },
                 onReconnect = { bytes, millis, kicked ->
@@ -1609,7 +1609,7 @@ class PlayerController(
             ) return@launch
             connections.closeAll()
             chainCount++
-            liveJoin.arm(sameStream = false)
+            liveJoin.arm(sameStream = false, bufferedMs = bufferedMs.get())
             lastFix = if (kicked) "Stillstand → angeschlossen" else "Anbieter-Ende → angeschlossen"
             diag.event("Neue Verbindung angeschlossen ($chainCount.), Puffer ${player.totalBufferedDuration / 1000} s")
             player.addMediaItem(next)

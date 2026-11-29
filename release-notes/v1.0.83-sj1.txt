@@ -1,0 +1,3 @@
+IPTVstream 1.0.83-sj1 (Testversion)
+
+Beim nahtlosen Anschluss eines Live-Senders wird schon gesehener Vorlauf nicht mehr erneut abgespielt, auch wenn der Vorlauf länger als 20 Sekunden ist oder die Zeitachse angeglichen wird. Der Puffer soll dadurch nicht mehr weit über das Ziel wachsen. Der automatische Decoder-Neuversuch bleibt unverändert.

@@ -20,6 +20,7 @@ class LiveTsJoin {
     private val deliveredPts = CopyOnWriteArrayList<Pair<Int, Long>>()
     @Volatile private var sameStream = false
     private val gapPts = AtomicLong(0)
+    private val bufferedMs = AtomicLong(0)
 
     /** Höchste letzte PTS über alle Spuren, oder [UNSET]. */
     fun lastPts(): Long = lastPtsByPid.values.maxOrNull() ?: UNSET
@@ -31,8 +32,13 @@ class LiveTsJoin {
      * [sameStream] = derselbe Extraktor und Decoder bleiben (nahtlose Neuöffnung): dann nicht bis
      * zum nächsten Schlüsselbild warten, sonst entsteht eine Lücke von bis zu einer GOP-Länge.
      */
-    fun arm(sameStream: Boolean = false) {
+    /**
+     * [bufferedMs] ist der aktuelle Live-Puffer. Beim Angleichen einer neuen Zeitachse
+     * darf ein Vorlauf-Schub nur verworfen werden, wenn schon genug Puffer da ist.
+     */
+    fun arm(sameStream: Boolean = false, bufferedMs: Long = 0L) {
         this.sameStream = sameStream
+        this.bufferedMs.set(bufferedMs.coerceAtLeast(0L))
         gapPts.set(0)
         skipUntilByPid.clear()
         if (lastPtsByPid.isEmpty()) {
@@ -45,6 +51,8 @@ class LiveTsJoin {
 
     /** Anschluss im laufenden Strom (kein neuer Decoder). */
     fun sameStream(): Boolean = sameStream
+
+    fun bufferedMs(): Long = bufferedMs.get()
 
     /** Ziel-PTS je Spur für diese Öffnung (einmalig). Leer, wenn nichts übersprungen werden soll. */
     fun takeSkipUntil(): Map<Int, Long> {
@@ -115,6 +123,7 @@ class LiveTsJoin {
         outcome.set(NONE)
         sameStream = false
         gapPts.set(0)
+        bufferedMs.set(0)
     }
 
     companion object {
@@ -130,7 +139,7 @@ class LiveTsJoin {
         const val PTS_HZ = 90_000L
 
         /** Größte Überlappung, die noch als Vorlauf gilt (nicht als andere Sendung / neuer Zeitstempel). */
-        const val MAX_OVERLAP_PTS = 20L * PTS_HZ
+        val MAX_OVERLAP_PTS = TsJoinPolicy.MAX_OVERLAP_PTS
 
         /** Nach dem Ziel noch so lange auf ein Schlüsselbild warten. */
         const val KEYFRAME_WAIT_PTS = 2_500L * PTS_HZ / 1000L
