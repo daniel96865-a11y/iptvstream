@@ -21,6 +21,10 @@ class LiveTsJoin {
     @Volatile private var sameStream = false
     private val gapPts = AtomicLong(0)
     private val bufferedMs = AtomicLong(0)
+    private val targetMs = AtomicLong(0)
+    private val discardedMsTotal = AtomicLong(0)
+    private val skipFirstPts = ConcurrentHashMap<Int, Long>()
+    private val skipLastPts = ConcurrentHashMap<Int, Long>()
 
     /** Höchste letzte PTS über alle Spuren, oder [UNSET]. */
     fun lastPts(): Long = lastPtsByPid.values.maxOrNull() ?: UNSET
@@ -31,14 +35,16 @@ class LiveTsJoin {
      * Neue Verbindung: je Spur bis zur letzten PTS der alten überspringen, falls eine bekannt ist.
      * [sameStream] = derselbe Extraktor und Decoder bleiben (nahtlose Neuöffnung): dann nicht bis
      * zum nächsten Schlüsselbild warten, sonst entsteht eine Lücke von bis zu einer GOP-Länge.
+     *
+     * [bufferedMs] ist der aktuelle Live-Puffer, [targetMs] das Puffer-Ziel. Beim Angleichen
+     * einer neuen Zeitachse darf ein Vorlauf-Schub nur verworfen werden, wenn schon genug
+     * Puffer da ist. Überzählige Daten über Ziel plus Spanne werden verworfen.
      */
-    /**
-     * [bufferedMs] ist der aktuelle Live-Puffer. Beim Angleichen einer neuen Zeitachse
-     * darf ein Vorlauf-Schub nur verworfen werden, wenn schon genug Puffer da ist.
-     */
-    fun arm(sameStream: Boolean = false, bufferedMs: Long = 0L) {
+    fun arm(sameStream: Boolean = false, bufferedMs: Long = 0L, targetMs: Long = 0L) {
+        foldSkippedIntoTotal()
         this.sameStream = sameStream
         this.bufferedMs.set(bufferedMs.coerceAtLeast(0L))
+        this.targetMs.set(targetMs.coerceAtLeast(0L))
         gapPts.set(0)
         skipUntilByPid.clear()
         if (lastPtsByPid.isEmpty()) {
@@ -53,6 +59,39 @@ class LiveTsJoin {
     fun sameStream(): Boolean = sameStream
 
     fun bufferedMs(): Long = bufferedMs.get()
+
+    fun targetMs(): Long = targetMs.get()
+
+    /**
+     * Verworfene Vorlauf- bzw. Überhang-Dauer in Millisekunden (größte Spanne je Spur,
+     * über alle Anschlüsse dieses Senders). Für die Diagnosezeile.
+     */
+    fun discardedMs(): Long = discardedMsTotal.get() + currentSkipMs()
+
+    /** Einen verworfenen Medien-Zeitstempel merken, damit [discardedMs] die Vorlaufdauer kennt. */
+    fun onSkipped(pid: Int, pts: Long) {
+        if (pts == UNSET) return
+        skipFirstPts.putIfAbsent(pid, pts)
+        val prev = skipLastPts[pid]
+        if (prev == null || ptsAhead(pts, prev) >= 0) skipLastPts[pid] = pts
+    }
+
+    private fun currentSkipMs(): Long {
+        var maxMs = 0L
+        for ((pid, last) in skipLastPts) {
+            val first = skipFirstPts[pid] ?: continue
+            val ms = ptsMs(ptsAhead(last, first).coerceAtLeast(0L))
+            if (ms > maxMs) maxMs = ms
+        }
+        return maxMs
+    }
+
+    private fun foldSkippedIntoTotal() {
+        val add = currentSkipMs()
+        if (add > 0L) discardedMsTotal.addAndGet(add)
+        skipFirstPts.clear()
+        skipLastPts.clear()
+    }
 
     /** Ziel-PTS je Spur für diese Öffnung (einmalig). Leer, wenn nichts übersprungen werden soll. */
     fun takeSkipUntil(): Map<Int, Long> {
@@ -124,6 +163,10 @@ class LiveTsJoin {
         sameStream = false
         gapPts.set(0)
         bufferedMs.set(0)
+        targetMs.set(0)
+        discardedMsTotal.set(0)
+        skipFirstPts.clear()
+        skipLastPts.clear()
     }
 
     companion object {

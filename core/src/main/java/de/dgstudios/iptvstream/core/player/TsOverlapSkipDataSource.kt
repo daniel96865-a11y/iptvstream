@@ -9,23 +9,28 @@ import androidx.media3.datasource.TransferListener
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.KEYFRAME_WAIT_PTS
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.UNSET
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsAhead
+import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsMs
 
 /**
  * Liest einen MPEG-TS-Strom und verwirft am Anfang einer neuen Verbindung schon gesehenen Vorlauf:
  * Je Spur (PID) werden PES-Pakete mit PTS ≤ der letzten schon geladenen PTS dieser Spur nicht
- * an den Player weitergegeben. PAT und PMT bleiben immer erhalten. Bilder und Ton der neuen
- * Verbindung beginnen erst ab dem Anschluss. Im selben Strom (nahtlose Neuöffnung) geht es sofort nach der letzten PTS weiter; ein neuer Decoder beginnt am nächsten Schlüsselbild.
+ * an den Player weitergegeben, unabhängig von der Vorlauflänge. PAT und PMT bleiben immer erhalten.
+ * Bilder und Ton der neuen Verbindung beginnen erst ab dem Anschluss. Im selben Strom (nahtlose
+ * Neuöffnung) geht es je Spur erst weiter, wenn diese Spur den alten Stand hinter sich hat; ein
+ * neuer Decoder beginnt am nächsten Schlüsselbild.
  * So zählt der Puffer nur neues Material, und schon Gesehenes wird nicht noch einmal gespielt.
  *
  * Passen die Zeitstempel nicht zur alten Verbindung, wird im selben Strom die PTS-Basis
- * an die laufende Uhr angeglichen (PTS, DTS und PCR), sodass Decoder und AudioSink nicht neu starten.
- * Nur wenn das Angleichen nicht möglich ist, endet der Strom und der Player hängt ein neues Stück an.
+ * an die laufende Uhr angeglichen (PTS, DTS und PCR), aber nur für erkennbar neuen Inhalt
+ * (nach einem Vorlauf-Schub). Sonst endet der Strom und der Player hängt ein neues Stück an.
  */
 @UnstableApi
 class TsOverlapSkipDataSource(
     private val upstream: DataSource,
     private val join: LiveTsJoin,
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val bufferedMs: () -> Long = { join.bufferedMs() },
+    private val targetMs: () -> Long = { join.targetMs() },
 ) : DataSource {
     private val packet = ByteArray(TS_PACKET)
     private val syncScratch = ByteArray(TS_PACKET)
@@ -37,6 +42,7 @@ class TsOverlapSkipDataSource(
     private var outEnd = 0
     private var skipUntil = emptyMap<Int, Long>()
     private val droppingPid = HashSet<Int>()
+    private val caughtUp = HashSet<Int>()
     private var skipMode = SkipMode.PASS
     private val psiPids = HashSet<Int>().apply { addAll(ALWAYS_PSI) }
     private val videoPids = HashSet<Int>()
@@ -57,7 +63,11 @@ class TsOverlapSkipDataSource(
     private var alignLastWall = 0L
     private var alignLastRawPts = UNSET
     private var alignBurstConfirmed = false
+    private var alignRemap = true
     private val alignHeld = ArrayList<ByteArray>(32)
+    private var capOverflow = false
+    private val firstDeliveredByPid = HashMap<Int, Long>()
+    private val lastDeliveredByPid = HashMap<Int, Long>()
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -81,12 +91,17 @@ class TsOverlapSkipDataSource(
         alignLastWall = 0L
         alignLastRawPts = UNSET
         alignBurstConfirmed = false
+        alignRemap = true
         alignHeld.clear()
         psiPids.clear()
         psiPids.addAll(ALWAYS_PSI)
         videoPids.clear()
         droppingPid.clear()
+        caughtUp.clear()
+        firstDeliveredByPid.clear()
+        lastDeliveredByPid.clear()
         skipUntil = join.takeSkipUntil()
+        capOverflow = skipUntil.isNotEmpty()
         skipMode = if (skipUntil.isEmpty()) SkipMode.PASS else SkipMode.DECIDE
         return upstream.open(dataSpec)
     }
@@ -110,11 +125,10 @@ class TsOverlapSkipDataSource(
             try {
                 processPacket()
             } catch (_: Exception) {
-                // Filter oder Zeitstempel-Umrechnung darf die Wiedergabe nie abbrechen:
-                // das rohe Paket wie ohne Filter durchreichen (Verhalten wie vor sw5).
-                alignClock = false
-                skipMode = SkipMode.PASS
-                emit(packet)
+                // Filter oder Zeitstempel-Umrechnung darf die Wiedergabe nie abbrechen.
+                // Das einzelne Paket nicht ungefiltert durchreichen: sonst käme alter Vorlauf durch.
+                val pid = packetPid(packet)
+                if (isPsi(pid)) emit(packet) else noteSkip(pid, UNSET)
             }
         }
         val n = minOf(length, outEnd - outStart)
@@ -190,7 +204,7 @@ class TsOverlapSkipDataSource(
         }
 
         when (skipMode) {
-            SkipMode.PASS -> deliver(packet, pts)
+            SkipMode.PASS -> maybeDeliver(packet, pts, pid)
             SkipMode.DECIDE -> decide(pid, pts)
             SkipMode.DROP -> dropOrHold(pid, pts, rai, streamId)
             SkipMode.KEYFRAME -> dropOrHold(pid, pts, rai, streamId)
@@ -199,25 +213,38 @@ class TsOverlapSkipDataSource(
     }
 
     private fun decide(pid: Int, pts: Long) {
-        if (pts == UNSET) {
+        if (isPsi(pid)) {
             emit(packet)
             return
         }
-        val target = skipUntil[pid]
+        if (shouldDropOverflow()) {
+            noteSkip(pid, pts)
+            return
+        }
+        if (pts == UNSET) {
+            // Medienpaket ohne PTS: während der Entscheidung nicht durchreichen
+            // (sonst käme Vorlauf vor dem ersten Zeitstempel in den Puffer).
+            droppingPid.add(pid)
+            noteSkip(pid, pts)
+            return
+        }
+        val target = skipUntil[pid] ?: unknownTarget(pts)
         if (target == null) {
-            // Spur ohne Vergleichswert: durchlassen, Entscheidung an einer bekannten Spur.
+            // Spur ohne Vergleichswert und ohne passende Zeitachse: Entscheidung an einer bekannten Spur.
             emit(packet)
             return
         }
         val ahead = ptsAhead(pts, target)
         when {
             TsJoinPolicy.isSameClockContinue(ahead) -> {
-                // Dieselbe Uhr, die Spur beginnt knapp hinter dem alten Ende.
+                // Dieselbe Uhr, die Spur beginnt hinter dem alten Ende.
                 startAfterJoin(pid, pts, hasRai(packet), readStreamId(packet))
             }
-            TsJoinPolicy.isSameClockOverlap(ahead) -> {
+            TsJoinPolicy.isSameClockOverlap(ahead) ||
+                (TsJoinPolicy.isNotNewerThanLast(ahead) && !TsJoinPolicy.isDiscontinuity(ahead)) -> {
                 skipMode = SkipMode.DROP
-                if (isPsi(pid)) emit(packet) else { droppingPid.add(pid); skippedPackets++ }
+                droppingPid.add(pid)
+                noteSkip(pid, pts)
             }
             else -> {
                 // Sprung größer als der typische Vorlauf: neue Zeitachse, nicht der 33-Bit-Umschlag.
@@ -225,9 +252,14 @@ class TsOverlapSkipDataSource(
                     startClockAlign(pid, pts, target)
                     return
                 }
+                if (currentBufferedMs() >= TsJoinPolicy.MIN_BUFFER_TO_SKIP_MS) {
+                    // Neuer Extraktor: Vorlauf einer neuen Uhr nicht von vorn abspielen.
+                    startClockAlign(pid, pts, target, remap = false)
+                    return
+                }
                 skipMode = SkipMode.PASS
                 join.markMismatch()
-                deliver(packet, pts)
+                maybeDeliver(packet, pts, pid)
             }
         }
     }
@@ -237,18 +269,26 @@ class TsOverlapSkipDataSource(
             emit(packet)
             return
         }
-        val target = skipUntil[pid]
-        val pusi = (packet[1].toInt() and 0x40) != 0
-        if (pts != UNSET && target != null && TsJoinPolicy.isSameClockOverlap(ptsAhead(pts, target))) {
-            droppingPid.add(pid)
-            skippedPackets++
+        if (shouldDropOverflow()) {
+            noteSkip(pid, pts)
             return
         }
+        if (shouldDropCeiling(pid, pts)) {
+            noteSkip(pid, pts)
+            return
+        }
+        val target = ceilingFor(pid, pts)
+        val pusi = (packet[1].toInt() and 0x40) != 0
         if (pusi && pts != UNSET && (target == null || ptsAhead(pts, target) > 0)) {
             droppingPid.remove(pid)
         }
         if (!pusi && pid in droppingPid) {
-            skippedPackets++
+            noteSkip(pid, pts)
+            return
+        }
+        // Schon aufgeholte Spur: Fortsetzungspakete durchreichen, andere Spuren weiter filtern.
+        if (pid in caughtUp && skipMode != SkipMode.KEYFRAME) {
+            deliver(packet, pts)
             return
         }
         if (pts != UNSET && skipMode == SkipMode.DROP && (target == null || ptsAhead(pts, target) > 0)) {
@@ -265,6 +305,7 @@ class TsOverlapSkipDataSource(
                 droppingPid.clear()
                 val gap = if (pts != UNSET && videoTarget != null) ptsAhead(pts, videoTarget).coerceAtLeast(0L) else 0L
                 join.markJoined(gap)
+                caughtUp.add(pid)
                 deliver(packet, pts)
                 return
             }
@@ -277,16 +318,17 @@ class TsOverlapSkipDataSource(
             }
             return
         }
-        skippedPackets++
+        noteSkip(pid, pts)
     }
 
     /**
      * Neue PTS-Basis im selben Strom. Wenn schon Puffer da ist, zuerst einen Vorlauf-Schub
      * verwerfen (sonst wird schon Gesehenes nach dem Angleichen erneut abgespielt).
      * Erst danach liegt die erste durchgereichte PTS knapp hinter der letzten ausgegebenen.
+     * [remap] = false: neuer Extraktor, Vorlauf verwerfen, Rest mit Original-PTS durchreichen.
      */
-    private fun startClockAlign(pid: Int, rawPts: Long, lastPts: Long) {
-        if (join.bufferedMs() >= TsJoinPolicy.MIN_BUFFER_TO_SKIP_MS) {
+    private fun startClockAlign(pid: Int, rawPts: Long, lastPts: Long, remap: Boolean = true) {
+        if (currentBufferedMs() >= TsJoinPolicy.MIN_BUFFER_TO_SKIP_MS) {
             alignFirstRawPts = rawPts
             alignTargetPts = lastPts
             alignStartWall = clock()
@@ -294,14 +336,16 @@ class TsOverlapSkipDataSource(
             alignLastRawPts = rawPts
             alignBurstConfirmed = false
             alignHeld.clear()
+            alignRemap = remap
             skipMode = SkipMode.ALIGN_HOLD
             holdOrSkipAlign(pid, rawPts)
             return
         }
-        beginRemap(rawPts, lastPts)
+        if (remap) beginRemap(rawPts, lastPts) else beginFreshTail()
     }
 
     private fun holdOrSkipAlign(pid: Int, rawPts: Long) {
+        val remap = alignRemap
         if (isPsi(pid)) {
             emit(packet)
             return
@@ -314,40 +358,60 @@ class TsOverlapSkipDataSource(
             if (!alignBurstConfirmed && TsJoinPolicy.isBurst(media, wall)) {
                 alignBurstConfirmed = true
                 skippedPackets += alignHeld.size
+                alignHeld.forEach { noteSkipPts(it) }
                 alignHeld.clear()
                 skipMode = SkipMode.ALIGN_SKIP
             }
             if (alignBurstConfirmed) {
                 val interval = if (alignLastRawPts == UNSET) 0L else TsJoinPolicy.mediaMsSince(alignLastRawPts, rawPts)
-                val still = TsJoinPolicy.skipRemapPreroll(media, dtWall, interval, join.bufferedMs(), true)
+                val still = TsJoinPolicy.skipRemapPreroll(media, dtWall, interval, currentBufferedMs(), true)
                 alignLastWall = now
                 alignLastRawPts = rawPts
                 if (still) {
-                    skippedPackets++
+                    noteSkip(pid, rawPts)
                     return
                 }
-                beginRemap(rawPts, alignTargetPts)
+                if (remap) beginRemap(rawPts, alignTargetPts) else beginFreshTail()
                 return
             }
             alignLastWall = now
             alignLastRawPts = rawPts
             if (wall >= TsJoinPolicy.BURST_EVIDENCE_MS || media >= TsJoinPolicy.BURST_EVIDENCE_MS) {
-                flushAlignHoldThenRemap()
+                if (currentBufferedMs() >= TsJoinPolicy.MIN_BUFFER_TO_SKIP_MS) {
+                    // Kein erkennbarer Schub: gehaltenen Vorlauf nicht durchreichen.
+                    skippedPackets += alignHeld.size
+                    alignHeld.forEach { noteSkipPts(it) }
+                    alignHeld.clear()
+                    if (media >= TsJoinPolicy.BURST_EVIDENCE_MS || wall >= TsJoinPolicy.BURST_EVIDENCE_MS * 2) {
+                        if (remap) beginRemap(rawPts, alignTargetPts) else beginFreshTail()
+                        return
+                    }
+                    skipMode = SkipMode.ALIGN_SKIP
+                    noteSkip(pid, rawPts)
+                    return
+                }
+                flushAlignHoldThenRemap(remap)
                 return
             }
         }
         if (skipMode == SkipMode.ALIGN_HOLD) {
             alignHeld += packet.copyOf()
         } else {
-            skippedPackets++
+            noteSkip(pid, rawPts)
         }
     }
 
-    private fun flushAlignHoldThenRemap() {
+    private fun flushAlignHoldThenRemap(remap: Boolean = true) {
         val heldPkts = ArrayList(alignHeld)
         alignHeld.clear()
         if (heldPkts.isEmpty()) {
-            beginRemap(alignLastRawPts, alignTargetPts)
+            if (remap) beginRemap(alignLastRawPts, alignTargetPts) else beginFreshTail()
+            return
+        }
+        if (!remap) {
+            skippedPackets += heldPkts.size
+            heldPkts.forEach { noteSkipPts(it) }
+            beginFreshTail()
             return
         }
         beginRemapFrom(heldPkts[0], alignTargetPts)
@@ -368,7 +432,6 @@ class TsOverlapSkipDataSource(
         ptsOffset = TsClockAlign.offsetToContinue(lastPts, raw)
         alignClock = true
         join.markRemapped()
-        // Umschreiben in [src] (kann [packet] sein).
         val shifted = TsClockAlign.rewritePacket(src, ptsOffset)
         skipMode = SkipMode.PASS
         droppingPid.clear()
@@ -380,16 +443,34 @@ class TsOverlapSkipDataSource(
         deliver(src, shifted)
     }
 
+    /** Neue Zeitachse in einem neuen Extraktor: ab hier Original-PTS, ohne Vorlauf. */
+    private fun beginFreshTail() {
+        ptsOffset = 0L
+        alignClock = false
+        join.markMismatch()
+        skipMode = SkipMode.PASS
+        droppingPid.clear()
+        held.clear()
+        alignHeld.clear()
+        deliver(packet, readPesPts(packet))
+    }
+
     /**
-     * Ziel erreicht: Im selben Strom sofort durchlassen (Decoder ist schon warm).
+     * Ziel erreicht: Im selben Strom diese Spur durchlassen (Decoder ist schon warm).
+     * Andere Spuren bleiben gefiltert, bis auch deren PTS hinter dem alten Stand liegt.
      * Neuer Decoder: bis zum nächsten Videoschlüsselbild halten, sonst fehlt die Referenz.
      */
     private fun startAfterJoin(pid: Int, pts: Long, rai: Boolean, streamId: Int) {
+        caughtUp.add(pid)
+        droppingPid.remove(pid)
         if (join.sameStream()) {
-            skipMode = SkipMode.PASS
-            droppingPid.clear()
-            held.clear()
-            join.markJoined(0)
+            if (!join.joined() && !join.remapped() && !join.mismatch()) join.markJoined(0)
+            if (allTargetsCaughtUp()) {
+                skipMode = SkipMode.PASS
+                held.clear()
+            } else {
+                skipMode = SkipMode.DROP
+            }
             deliver(packet, pts)
             return
         }
@@ -397,6 +478,9 @@ class TsOverlapSkipDataSource(
         if (heldFromPts == UNSET) heldFromPts = pts
         dropOrHold(pid, pts, rai, streamId)
     }
+
+    private fun allTargetsCaughtUp(): Boolean =
+        skipUntil.keys.isNotEmpty() && skipUntil.keys.all { it in caughtUp }
 
     private fun flushHeld(keepFromKeyframe: Boolean) {
         if (held.isEmpty()) return
@@ -408,11 +492,102 @@ class TsOverlapSkipDataSource(
         held.clear()
     }
 
+    private fun maybeDeliver(src: ByteArray, pts: Long, pid: Int) {
+        if (isPsi(pid)) {
+            emit(src)
+            return
+        }
+        if (shouldDropOverflow() || shouldDropCeiling(pid, pts)) {
+            noteSkip(pid, pts)
+            return
+        }
+        if (pts != UNSET) droppingPid.remove(pid)
+        deliver(src, pts)
+    }
+
+    private fun shouldDropCeiling(pid: Int, pts: Long): Boolean {
+        if (skipUntil.isEmpty()) return false
+        val target = ceilingFor(pid, pts) ?: return pid in droppingPid && pts == UNSET
+        if (pts == UNSET) {
+            // Fortsetzung ohne PTS: nur verwerfen, solange diese Spur noch im Vorlauf ist
+            // oder wir uns noch im Entscheidungs-/Filterbetrieb befinden – nicht nach einem
+            // bewussten Durchreichen (PASS nach Anschluss oder neuer Zeitachse).
+            return pid in droppingPid || (skipMode != SkipMode.PASS && pid !in caughtUp)
+        }
+        val ahead = ptsAhead(pts, target)
+        if (TsJoinPolicy.isNotNewerThanLast(ahead) && !TsJoinPolicy.isDiscontinuity(ahead)) {
+            droppingPid.add(pid)
+            caughtUp.remove(pid)
+            return true
+        }
+        return false
+    }
+
+    private fun ceilingFor(pid: Int, pts: Long): Long? = skipUntil[pid] ?: unknownTarget(pts)
+
+    /** Unbekannte Spur: gleiche Zeitachse wie eine bekannte letzte PTS, sonst null. */
+    private fun unknownTarget(pts: Long): Long? {
+        if (skipUntil.isEmpty() || pts == UNSET) return null
+        var best: Long? = null
+        var bestAbs = Long.MAX_VALUE
+        for (t in skipUntil.values) {
+            val a = ptsAhead(pts, t)
+            val abs = if (a < 0) -a else a
+            if (abs <= TsJoinPolicy.MAX_OVERLAP_PTS && abs < bestAbs) {
+                best = t
+                bestAbs = abs
+            }
+        }
+        return best
+    }
+
+    private fun shouldDropOverflow(): Boolean {
+        if (!capOverflow) return false
+        return TsJoinPolicy.shouldDiscardOverflow(currentBufferedMs(), deliveredMediaMs(), currentTargetMs())
+    }
+
+    private fun currentBufferedMs(): Long = try {
+        maxOf(bufferedMs().coerceAtLeast(0L), join.bufferedMs())
+    } catch (_: Exception) {
+        join.bufferedMs()
+    }
+
+    private fun currentTargetMs(): Long = try {
+        val t = targetMs()
+        if (t > 0L) t else join.targetMs()
+    } catch (_: Exception) {
+        join.targetMs()
+    }
+
+    private fun deliveredMediaMs(): Long {
+        var maxMs = 0L
+        for ((pid, last) in lastDeliveredByPid) {
+            val first = firstDeliveredByPid[pid] ?: continue
+            val ms = ptsMs(ptsAhead(last, first).coerceAtLeast(0L))
+            if (ms > maxMs) maxMs = ms
+        }
+        return maxMs
+    }
+
+    private fun noteSkip(pid: Int, pts: Long) {
+        skippedPackets++
+        if (!isPsi(pid)) join.onSkipped(pid, pts)
+    }
+
+    private fun noteSkipPts(src: ByteArray) {
+        val pid = packetPid(src)
+        val pts = readPesPts(src)
+        if (!isPsi(pid)) join.onSkipped(pid, pts)
+    }
+
     private fun deliver(src: ByteArray, pts: Long) {
         val mediaPts = if (pts != UNSET) pts else readPesPts(src)
         if (mediaPts != UNSET && !isPsi(packetPid(src))) {
+            val pid = packetPid(src)
             if (firstDeliveredPts == UNSET) firstDeliveredPts = mediaPts
-            join.onDelivered(packetPid(src), mediaPts)
+            if (pid !in firstDeliveredByPid) firstDeliveredByPid[pid] = mediaPts
+            lastDeliveredByPid[pid] = mediaPts
+            join.onDelivered(pid, mediaPts)
         }
         emit(src)
     }
@@ -458,8 +633,15 @@ class TsOverlapSkipDataSource(
          * Der PTS-Filter zerlegt den Strom in 188-Byte-TS-Pakete. Deshalb nur für Live-TS
          * einschalten – HLS-Playlists, MP4, MKV und andere Formate müssen unverändert durch.
          */
-        fun wrap(upstream: DataSource, join: LiveTsJoin, liveTs: Boolean): DataSource =
-            if (liveTs) TsOverlapSkipDataSource(upstream, join) else upstream
+        fun wrap(
+            upstream: DataSource,
+            join: LiveTsJoin,
+            liveTs: Boolean,
+            bufferedMs: () -> Long = { join.bufferedMs() },
+            targetMs: () -> Long = { join.targetMs() },
+        ): DataSource =
+            if (liveTs) TsOverlapSkipDataSource(upstream, join, bufferedMs = bufferedMs, targetMs = targetMs)
+            else upstream
 
         private enum class SkipMode { PASS, DECIDE, DROP, KEYFRAME, ALIGN_HOLD, ALIGN_SKIP }
 

@@ -40,6 +40,20 @@ class BufferDiagTest {
         )
     }
 
+    @Test fun showsDiscardedSeconds() {
+        assertEquals(
+            "TS · Puffer 10,0 s / Ziel 10,0 s · Tempo 100 % · Zulauf … · Wiedergabe … · Netz … · leer 0× · neu 0× · nahtlos 4× · verworfen 16,2 s · zuletzt: Anbieter-Ende → nahtlos",
+            BufferDiag.line("TS", 10_000, 10_000, 1f, null, null, null, null, 0, 0, 4, 0, "Anbieter-Ende → nahtlos", discardedMs = 16_200),
+        )
+    }
+
+    @Test fun tinyDiscardIsHidden() {
+        assertEquals(
+            "TS · Puffer 6,0 s · Tempo 100 % · Zulauf … · Wiedergabe … · Netz … · leer 0× · neu 0×",
+            BufferDiag.line("TS", 6_000, null, 1f, null, null, null, null, 0, 0, discardedMs = 50),
+        )
+    }
+
     @Test fun showsHitchReason() {
         assertEquals(
             "TS · Puffer 40,0 s · Tempo 97 % · Zulauf … · Wiedergabe … · Netz … · leer 0× · neu 0× · Ruckler: Anschluss (Decoder neu)",

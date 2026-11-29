@@ -1,0 +1,3 @@
+IPTVstream 1.0.83-sj2 (Testversion)
+
+Beim nahtlosen Anschluss eines Live-Senders dürfen je Bild- und Tonspur keine Daten mehr durch, deren Zeitstempel schon im Puffer stand – unabhängig davon, wie lang der Vorlauf des Anbieters ist. Eine wirklich neue Uhr wird nur angeglichen, wenn der Inhalt erkennbar neu ist; sonst startet der Anschluss am Live-Rand. Wächst der Puffer nach dem Anschluss deutlich über das Ziel, wird der Überhang verworfen. Im Overlay erscheint dafür „verworfen X s“. Der automatische Decoder-Neuversuch bleibt unverändert.

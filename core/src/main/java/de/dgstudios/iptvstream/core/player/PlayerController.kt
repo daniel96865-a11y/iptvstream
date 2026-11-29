@@ -334,6 +334,8 @@ class PlayerController(
                     ).createDataSource(),
                     liveJoin,
                     liveTsFilter,
+                    bufferedMs = { bufferedMs.get() },
+                    targetMs = { if (liveMode) cushion.targetMs else 0L },
                 ),
                 shouldPace = {
                     liveMode && LiveReadPacer.shouldPace(bufferedMs.get(), liveBufferMaxMs)
@@ -351,7 +353,7 @@ class PlayerController(
                 enabled = { seamlessLive && !chainBlocked },
                 stallEnabled = { stallReconnectLive },
                 takeStallKick = { stallKick.getAndSet(false).also { if (it) lastEndWasKick = true } },
-                onReopen = { liveJoin.arm(sameStream = true, bufferedMs = bufferedMs.get()) },
+                onReopen = { liveJoin.arm(sameStream = true, bufferedMs = bufferedMs.get(), targetMs = if (liveMode) cushion.targetMs else 0L) },
                 reopenMaxDelayMs = { CHAIN_DELAY_MS },
                 shouldWaitBeforeReopen = { bufferedMs.get() > CHAIN_EARLY_BUFFER_MS },
                 onReconnect = { bytes, millis, kicked ->
@@ -1538,6 +1540,7 @@ class PlayerController(
             lastFix = lastFix,
             decoderNote = decoderNote,
             hitch = currentHitch(),
+            discardedMs = liveJoin.discardedMs(),
         )
         _state.update { if (it.bufferDiag == line) it else it.copy(bufferDiag = line) }
     }
@@ -1609,7 +1612,7 @@ class PlayerController(
             ) return@launch
             connections.closeAll()
             chainCount++
-            liveJoin.arm(sameStream = false, bufferedMs = bufferedMs.get())
+            liveJoin.arm(sameStream = false, bufferedMs = bufferedMs.get(), targetMs = if (liveMode) cushion.targetMs else 0L)
             lastFix = if (kicked) "Stillstand → angeschlossen" else "Anbieter-Ende → angeschlossen"
             diag.event("Neue Verbindung angeschlossen ($chainCount.), Puffer ${player.totalBufferedDuration / 1000} s")
             player.addMediaItem(next)

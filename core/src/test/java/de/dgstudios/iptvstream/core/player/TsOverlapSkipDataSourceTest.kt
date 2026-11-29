@@ -237,7 +237,128 @@ class TsOverlapSkipDataSourceTest {
         assertNoPtsRewind(join)
     }
 
+    @Test fun onePidAheadDoesNotReleaseOtherPidPreroll() {
+        val video = 256
+        val audio = 257
+        val join = LiveTsJoin()
+        join.onDelivered(video, 90_000L)
+        join.onDelivered(audio, 90_000L)
+        join.arm(sameStream = true)
+        val packets = arrayOf(
+            pesPacket(streamId = 0xC0, pts = 91_000L, pid = audio),
+            pesPacket(streamId = 0xE0, pts = 10_000L, pid = video),
+            pesPacket(streamId = 0xE0, pts = 20_000L, pid = video),
+            pesPacket(streamId = 0xC0, pts = 92_000L, pid = audio),
+        )
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(concat(*packets)), join)
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        assertTrue(join.joined())
+        assertFalse(join.remapped())
+        val videoPts = join.delivered().filter { it.first == video }.map { it.second }.filter { it != 90_000L }
+        val audioPts = join.delivered().filter { it.first == audio }.map { it.second }.filter { it != 90_000L }
+        assertTrue("Videovorlauf darf nicht durch, nur weil der Ton schon weiter ist", videoPts.isEmpty())
+        assertEquals(listOf(91_000L, 92_000L), audioPts)
+        assertTrue(src.skippedPackets >= 2)
+        assertTrue(join.discardedMs() >= 0L)
+    }
+
+    @Test fun packetsWithoutPtsAreHeldUntilPidIsPastLastPts() {
+        val video = 256
+        val join = LiveTsJoin()
+        join.onDelivered(video, 90_000L)
+        join.arm(sameStream = true)
+        val noPts = pesPacket(streamId = 0xE0, pts = 10_000L, pid = video)
+        // PUSI-Bit löschen, damit keine PTS gelesen wird.
+        noPts[1] = (noPts[1].toInt() and 0xBF).toByte()
+        val late = pesPacket(streamId = 0xE0, pts = 10_000L, pid = video)
+        val after = pesPacket(streamId = 0xE0, pts = 100_000L, pid = video)
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(concat(noPts, late, after)), join)
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        val videoPts = join.delivered().filter { it.first == video }.map { it.second }.filter { it != 90_000L }
+        assertEquals(listOf(100_000L), videoPts)
+        assertTrue(src.skippedPackets >= 2)
+    }
+
+    @Test fun prerollLengthsOnSameAndNewClock() {
+        val step = measuredStepPts()
+        for (seconds in listOf(10, 30, 60, 90)) {
+            val copies = (seconds + 9) / 10
+            val oldTs = stitch(ts, step, copies)
+            val newTs = stitch(ts, step, copies, start = 1)
+            val same = LiveTsJoin()
+            readAll(oldTs, same)
+            val last = same.lastPts()
+            same.arm(sameStream = true)
+            val sameSrc = TsOverlapSkipDataSource(ByteArrayDataSource(stitch(ts, step, copies)), same)
+            sameSrc.open(DataSpec(Uri.EMPTY))
+            drain(sameSrc)
+            sameSrc.close()
+            assertFalse("$seconds s gleicher Vorlauf darf nicht angeglichen werden", same.remapped())
+            assertEquals("$seconds s schon gesehen: nichts durchreichen", UNSET, sameSrc.firstDeliveredPts)
+
+            val join = LiveTsJoin()
+            readAll(oldTs, join)
+            join.arm(sameStream = true)
+            val tailSrc = TsOverlapSkipDataSource(ByteArrayDataSource(newTs), join)
+            tailSrc.open(DataSpec(Uri.EMPTY))
+            drain(tailSrc)
+            tailSrc.close()
+            assertTrue("$seconds s Überlappung plus neuer Rest muss anschließen", join.joined())
+            assertFalse(join.remapped())
+            assertTrue(tailSrc.firstDeliveredPts != UNSET && ptsAhead(tailSrc.firstDeliveredPts, last) >= -PTS_HZ / 10)
+            assertNoPtsRewind(join)
+            assertTrue("$seconds s Vorlauf muss verworfen werden (war ${join.discardedMs()} ms)", join.discardedMs() >= (seconds - 15) * 1000L)
+
+            var now = 0L
+            val clockJoin = LiveTsJoin()
+            readAll(ts, clockJoin)
+            val clockLast = clockJoin.lastPts()
+            clockJoin.arm(sameStream = true, bufferedMs = 8_000)
+            val shift = 3L * 3600 * 90_000
+            val shifted = TsClockAlign.shiftAll(stitch(ts, step, copies), shift)
+            val cut = (shifted.size - ts.size / 2) / TS_PACKET * TS_PACKET
+            val preroll = shifted.copyOf(cut.coerceAtLeast(ts.size / 2 / TS_PACKET * TS_PACKET))
+            val tail = shifted.copyOfRange(preroll.size, shifted.size)
+            val src = TsOverlapSkipDataSource(
+                SwitchDataSource(preroll, tail) { now += 500 },
+                clockJoin,
+                clock = { now },
+            )
+            src.open(DataSpec(Uri.EMPTY))
+            drain(src)
+            src.close()
+            assertTrue("$seconds s neue Uhr bleibt im selben Strom", clockJoin.remapped())
+            assertTrue("$seconds s Schub einer neuen Uhr muss verworfen werden", src.skippedPackets > 10)
+            assertTrue(src.firstDeliveredPts != UNSET)
+            val gap = ptsMs(ptsAhead(src.firstDeliveredPts, clockLast))
+            assertTrue("$seconds s neue Uhr: erste PTS knapp hinter dem alten Ende (Lücke $gap ms)", gap in 0L..80L)
+            assertNoPtsRewind(clockJoin)
+        }
+    }
+
+    @Test fun overflowAfterJoinIsDiscarded() {
+        val half = ts.size / 2 / TS_PACKET * TS_PACKET
+        val join = LiveTsJoin()
+        readAll(ts.copyOf(half), join)
+        join.arm(sameStream = true, bufferedMs = 12_000, targetMs = 10_000)
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(ts), join)
+        src.open(DataSpec(Uri.EMPTY))
+        drain(src)
+        src.close()
+        assertTrue(src.skippedPackets > 10)
+        // Ziel 10 s + 4 s Spanne, Stand 12 s: höchstens etwa 2 s neues Material.
+        if (src.firstDeliveredPts != UNSET) {
+            val fresh = ptsMs(ptsAhead(join.lastPts(), src.firstDeliveredPts).coerceAtLeast(0L))
+            assertTrue("Überhang muss gekappt werden (durchgereicht $fresh ms)", fresh <= 3_000L)
+        }
+    }
+
     @Test fun ac3PrivateStreamPtsIsRead() {
+
         val pts = 90_000L * 12 + 1234
         val pkt = pesPacket(streamId = 0xBD, pts = pts)
         assertEquals(pts, readPesPts(pkt))
@@ -301,6 +422,13 @@ class TsOverlapSkipDataSourceTest {
             if (n == C.RESULT_END_OF_INPUT) break
             if (n > 0) out.write(buf, 0, n)
         }
+        return out.toByteArray()
+    }
+
+
+    private fun concat(vararg packets: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (p in packets) out.write(p)
         return out.toByteArray()
     }
 

@@ -22,6 +22,7 @@ object BufferDiag {
         chains: Int = 0,
         loadPaused: Boolean = false,
         hitch: String? = null,
+        discardedMs: Long = 0L,
     ): String = buildList {
         add(format)
         add("Puffer ${sec(bufferedMs)}" + (targetMs?.let { " / Ziel ${sec(it)}" } ?: ""))
@@ -32,6 +33,7 @@ object BufferDiag {
         add("leer ${rebuffers}×")
         add("neu ${reconnects}×")
         if (seamless > 0) add("nahtlos ${seamless}×")
+        if (discardedMs >= 100L) add("verworfen ${sec(discardedMs)}")
         if (chains > 0) add("angeschlossen ${chains}×")
         if (loadPaused) add("Laden pausiert")
         if (stallMs >= 1_000L) add("Stillstand ${sec(stallMs)}")
