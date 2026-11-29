@@ -1,0 +1,3 @@
+IPTVstream 1.0.82
+
+Wiedergabe startet zuverlässiger. Decoder-Fehler werden automatisch wiederholt.
