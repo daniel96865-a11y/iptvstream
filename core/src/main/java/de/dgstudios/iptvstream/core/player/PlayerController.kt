@@ -1644,14 +1644,25 @@ class PlayerController(
      */
     private fun adjustLiveSpeed(item: PlayItem) {
         // Alle Live-Sender (TS, HLS, DASH). Bei HLS/DASH schaltet ein Tempo unter 1 Media3s eigene
-        // Live-Tempo-Steuerung so lange ab; die darf ohnehin nie schneller als 1 spielen.
+        // Live-Tempo-Steuerung so lange ab. Überhang darf leicht über 1 abgebaut werden.
+        val buffered = player.totalBufferedDuration.coerceAtLeast(0L)
         val wanted = when {
-            !liveEdge(item) || !cushionOn || inBackground -> 1f
+            !liveEdge(item) || inBackground -> 1f
             player.playbackState != Player.STATE_READY || !player.playWhenReady -> appliedSpeed
-            else -> cushion.speedFor(player.totalBufferedDuration.coerceAtLeast(0L), appliedSpeed)
+            !cushionOn -> {
+                val speed = cushion.speedFor(buffered, appliedSpeed)
+                if (speed > 1f) speed else 1f
+            }
+            else -> cushion.speedFor(buffered, appliedSpeed)
         }
         if (wanted == appliedSpeed) return
-        diag.event(if (wanted < 1f) "Vorlauf aufbauen: Tempo ${(wanted * 100).toInt()} %" else "Vorlauf ${cushion.targetMs / 1000} s erreicht")
+        diag.event(
+            when {
+                wanted > 1f -> "Puffer abbauen: Tempo ${(wanted * 100).toInt()} %"
+                wanted < 1f -> "Vorlauf aufbauen: Tempo ${(wanted * 100).toInt()} %"
+                else -> "Vorlauf ${cushion.targetMs / 1000} s erreicht"
+            },
+        )
         appliedSpeed = wanted
         player.setPlaybackSpeed(wanted)
     }

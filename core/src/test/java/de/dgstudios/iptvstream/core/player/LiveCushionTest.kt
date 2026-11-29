@@ -1,5 +1,6 @@
 package de.dgstudios.iptvstream.core.player
 
+import de.dgstudios.iptvstream.core.player.LiveCushion.Companion.DRAIN
 import de.dgstudios.iptvstream.core.player.LiveCushion.Companion.GENTLE
 import de.dgstudios.iptvstream.core.player.LiveCushion.Companion.NORMAL
 import de.dgstudios.iptvstream.core.player.LiveCushion.Companion.STRONG
@@ -63,8 +64,20 @@ class LiveCushionTest {
         assertEquals(NORMAL, c.speedFor(buffered.toLong(), speed))
     }
 
+    @Test fun overflowIsDrainedGentlyUntilTarget() {
+        val c = medium()
+        assertEquals(NORMAL, c.speedFor(10_000, NORMAL))
+        assertEquals(NORMAL, c.speedFor(13_900, NORMAL))
+        assertEquals(DRAIN, c.speedFor(14_000, NORMAL))
+        assertEquals(DRAIN, c.speedFor(26_400, NORMAL))
+        // Hysterese: einmal angehoben, bis das Ziel wieder erreicht ist.
+        assertEquals(DRAIN, c.speedFor(12_000, DRAIN))
+        assertEquals(NORMAL, c.speedFor(10_000, DRAIN))
+    }
+
     @Test fun speedsStayCloseToNormal() {
         assertTrue(GENTLE in 0.95f..0.99f)
         assertTrue(STRONG in 0.9f..GENTLE)
+        assertTrue(DRAIN in 1.03f..1.05f)
     }
 }

@@ -38,8 +38,8 @@ android {
         applicationId = "de.dgstudios.iptvstream.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.0.83-sj2"
+        versionCode = 121
+        versionName = "1.0.83-sj3"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

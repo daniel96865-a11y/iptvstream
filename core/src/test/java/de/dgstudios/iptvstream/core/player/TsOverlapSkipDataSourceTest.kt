@@ -27,6 +27,7 @@ class TsOverlapSkipDataSourceTest {
     @Test fun ptsMatchesTheFile() {
         val first = ts.copyOfRange(3 * TS_PACKET, 4 * TS_PACKET)
         assertEquals(128090L, readPesPts(first))
+        assertTrue("erstes Videopaket der Testdatei ist ein Schlüsselbild", TsOverlapSkipDataSource.isVideoKeyframe(first))
     }
 
     @Test fun ptsAheadHandlesWrap() {
@@ -111,10 +112,12 @@ class TsOverlapSkipDataSourceTest {
         assertNoPtsRewind(join)
     }
 
-    @Test fun sameStreamDoesNotWaitForNextKeyframe() {
+    @Test fun sameStreamResumesAtKeyframeAndCutsAudio() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
         val join = LiveTsJoin()
+        val before = join.delivered().size
         readAll(ts.copyOf(half), join)
+        val seeded = join.delivered().size
         val last = join.lastPts()
         join.arm(sameStream = true)
         val src = TsOverlapSkipDataSource(ByteArrayDataSource(ts), join)
@@ -122,13 +125,21 @@ class TsOverlapSkipDataSourceTest {
         drain(src)
         src.close()
         assertTrue(join.joined())
-        assertEquals(0L, join.keyframeGapMs())
         val gap = ptsMs(ptsAhead(src.firstDeliveredPts, last))
         assertTrue(
-            "im selben Strom sofort nach der letzten PTS weiter (Lücke $gap ms, nicht bis zum nächsten Schlüsselbild)",
-            src.firstDeliveredPts != UNSET && gap in 0L..200L,
+            "im selben Strom am nächsten Schlüsselbild nach der letzten PTS weiter (Lücke $gap ms)",
+            src.firstDeliveredPts != UNSET && gap in 0L..1_100L,
+        )
+        val fresh = join.delivered().drop(seeded)
+        val firstVideo = fresh.firstOrNull { it.first == 256 }?.second
+        assertTrue("Anschluss beginnt mit Video", firstVideo != null)
+        assertEquals("erster durchgereichter PTS ist das Videoschlüsselbild", firstVideo, src.firstDeliveredPts)
+        assertTrue(
+            "Ton vor dem Schlüsselbild darf nicht durch",
+            fresh.none { it.first == 257 && ptsAhead(it.second, firstVideo!!) < -PTS_HZ / 10 },
         )
         assertNoPtsRewind(join)
+        assertEquals("vor dem Anschluss nichts anfassen", before, 0)
     }
 
 
@@ -233,7 +244,7 @@ class TsOverlapSkipDataSourceTest {
         assertTrue("Vorlauf-Schub muss verworfen werden", src.skippedPackets > 10)
         assertTrue(src.firstDeliveredPts != UNSET)
         val gap = ptsMs(ptsAhead(src.firstDeliveredPts, last))
-        assertTrue("erste durchgereichte PTS liegt knapp hinter dem alten Ende (Lücke $gap ms)", gap in 0L..80L)
+        assertTrue("erste durchgereichte PTS liegt am Schlüsselbild hinter dem alten Ende (Lücke $gap ms)", gap in 0L..1_100L)
         assertNoPtsRewind(join)
     }
 
@@ -248,7 +259,9 @@ class TsOverlapSkipDataSourceTest {
             pesPacket(streamId = 0xC0, pts = 91_000L, pid = audio),
             pesPacket(streamId = 0xE0, pts = 10_000L, pid = video),
             pesPacket(streamId = 0xE0, pts = 20_000L, pid = video),
-            pesPacket(streamId = 0xC0, pts = 92_000L, pid = audio),
+            pesPacket(streamId = 0xC0, pts = 99_000L, pid = audio),
+            pesPacket(streamId = 0xE0, pts = 100_000L, pid = video, rai = true),
+            pesPacket(streamId = 0xC0, pts = 101_000L, pid = audio),
         )
         val src = TsOverlapSkipDataSource(ByteArrayDataSource(concat(*packets)), join)
         src.open(DataSpec(Uri.EMPTY))
@@ -258,10 +271,9 @@ class TsOverlapSkipDataSourceTest {
         assertFalse(join.remapped())
         val videoPts = join.delivered().filter { it.first == video }.map { it.second }.filter { it != 90_000L }
         val audioPts = join.delivered().filter { it.first == audio }.map { it.second }.filter { it != 90_000L }
-        assertTrue("Videovorlauf darf nicht durch, nur weil der Ton schon weiter ist", videoPts.isEmpty())
-        assertEquals(listOf(91_000L, 92_000L), audioPts)
+        assertEquals("Videovorlauf darf nicht durch, erst das Schlüsselbild nach der letzten PTS", listOf(100_000L), videoPts)
+        assertEquals("Ton deutlich vor dem Schlüsselbild muss weg, knapp davor und danach weiter", listOf(99_000L, 101_000L), audioPts)
         assertTrue(src.skippedPackets >= 2)
-        assertTrue(join.discardedMs() >= 0L)
     }
 
     @Test fun packetsWithoutPtsAreHeldUntilPidIsPastLastPts() {
@@ -273,7 +285,7 @@ class TsOverlapSkipDataSourceTest {
         // PUSI-Bit löschen, damit keine PTS gelesen wird.
         noPts[1] = (noPts[1].toInt() and 0xBF).toByte()
         val late = pesPacket(streamId = 0xE0, pts = 10_000L, pid = video)
-        val after = pesPacket(streamId = 0xE0, pts = 100_000L, pid = video)
+        val after = pesPacket(streamId = 0xE0, pts = 100_000L, pid = video, rai = true)
         val src = TsOverlapSkipDataSource(ByteArrayDataSource(concat(noPts, late, after)), join)
         src.open(DataSpec(Uri.EMPTY))
         drain(src)
@@ -335,26 +347,30 @@ class TsOverlapSkipDataSourceTest {
             assertTrue("$seconds s Schub einer neuen Uhr muss verworfen werden", src.skippedPackets > 10)
             assertTrue(src.firstDeliveredPts != UNSET)
             val gap = ptsMs(ptsAhead(src.firstDeliveredPts, clockLast))
-            assertTrue("$seconds s neue Uhr: erste PTS knapp hinter dem alten Ende (Lücke $gap ms)", gap in 0L..80L)
+            assertTrue("$seconds s neue Uhr: erste PTS am Schlüsselbild hinter dem alten Ende (Lücke $gap ms)", gap in 0L..1_100L)
             assertNoPtsRewind(clockJoin)
         }
     }
 
-    @Test fun overflowAfterJoinIsDiscarded() {
+    @Test fun overflowAfterJoinIsNotPunchedMidGop() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
         val join = LiveTsJoin()
         readAll(ts.copyOf(half), join)
+        val seeded = join.delivered().size
         join.arm(sameStream = true, bufferedMs = 12_000, targetMs = 10_000)
         val src = TsOverlapSkipDataSource(ByteArrayDataSource(ts), join)
         src.open(DataSpec(Uri.EMPTY))
         drain(src)
         src.close()
-        assertTrue(src.skippedPackets > 10)
-        // Ziel 10 s + 4 s Spanne, Stand 12 s: höchstens etwa 2 s neues Material.
-        if (src.firstDeliveredPts != UNSET) {
-            val fresh = ptsMs(ptsAhead(join.lastPts(), src.firstDeliveredPts).coerceAtLeast(0L))
-            assertTrue("Überhang muss gekappt werden (durchgereicht $fresh ms)", fresh <= 3_000L)
-        }
+        assertTrue(join.joined() || join.remapped())
+        assertTrue(src.firstDeliveredPts != UNSET)
+        val fresh = ptsMs(ptsAhead(join.lastPts(), src.firstDeliveredPts).coerceAtLeast(0L))
+        assertTrue(
+            "nach dem Schlüsselbild den Rest der Bildgruppe durchreichen, nicht mitten drin verwerfen (durchgereicht $fresh ms)",
+            fresh >= 2_000L,
+        )
+        assertTrue("es muss nach dem Anschluss noch etwas angekommen sein", join.delivered().size > seeded)
+        assertNoPtsRewind(join)
     }
 
     @Test fun ac3PrivateStreamPtsIsRead() {
@@ -432,24 +448,33 @@ class TsOverlapSkipDataSourceTest {
         return out.toByteArray()
     }
 
-    private fun pesPacket(streamId: Int, pts: Long, pid: Int = 0x110): ByteArray {
+    private fun pesPacket(streamId: Int, pts: Long, pid: Int = 0x110, rai: Boolean = false): ByteArray {
         val pkt = ByteArray(TS_PACKET) { 0xFF.toByte() }
         pkt[0] = TS_SYNC
         pkt[1] = (0x40 or ((pid shr 8) and 0x1F)).toByte()
         pkt[2] = (pid and 0xFF).toByte()
-        pkt[3] = 0x10
-        pkt[4] = 0; pkt[5] = 0; pkt[6] = 1
-        pkt[7] = streamId.toByte()
-        pkt[8] = 0; pkt[9] = 8
-        pkt[10] = 0x80.toByte()
-        pkt[11] = 0x80.toByte()
-        pkt[12] = 5
+        val pes: Int
+        if (rai) {
+            pkt[3] = 0x30
+            pkt[4] = 1
+            pkt[5] = 0x40
+            pes = 6
+        } else {
+            pkt[3] = 0x10
+            pes = 4
+        }
+        pkt[pes] = 0; pkt[pes + 1] = 0; pkt[pes + 2] = 1
+        pkt[pes + 3] = streamId.toByte()
+        pkt[pes + 4] = 0; pkt[pes + 5] = 8
+        pkt[pes + 6] = 0x80.toByte()
+        pkt[pes + 7] = 0x80.toByte()
+        pkt[pes + 8] = 5
         fun u(v: Long) = (v and 0xFF).toByte()
-        pkt[13] = u(((pts shr 30) and 0x07L) shl 1 or 1)
-        pkt[14] = u(pts shr 22)
-        pkt[15] = u(((pts shr 15) and 0x7FL) shl 1 or 1)
-        pkt[16] = u(pts shr 7)
-        pkt[17] = u((pts and 0x7FL) shl 1 or 1)
+        pkt[pes + 9] = u(((pts shr 30) and 0x07L) shl 1 or 1)
+        pkt[pes + 10] = u(pts shr 22)
+        pkt[pes + 11] = u(((pts shr 15) and 0x7FL) shl 1 or 1)
+        pkt[pes + 12] = u(pts shr 7)
+        pkt[pes + 13] = u((pts and 0x7FL) shl 1 or 1)
         return pkt
     }
 

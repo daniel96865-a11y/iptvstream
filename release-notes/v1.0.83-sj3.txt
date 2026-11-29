@@ -1,0 +1,3 @@
+IPTVstream 1.0.83-sj3 (Testversion)
+
+Beim nahtlosen Anschluss eines Live-Senders wird schon gesehener Vorlauf weiter verworfen. Der Anschluss setzt aber erst am nächsten Videoschlüsselbild nach der letzten PTS wieder ein, der Ton wird passend dazu geschnitten. Ein zu großer Puffer wird nicht mehr mitten im Bildstrom verworfen, sondern sanft mit 104 % Tempo abgebaut. Fehlt ein Schlüsselbild, startet die Wiedergabe kurz neu am Live-Rand statt zu hängen. Im Overlay bleibt „verworfen X s“ sichtbar.

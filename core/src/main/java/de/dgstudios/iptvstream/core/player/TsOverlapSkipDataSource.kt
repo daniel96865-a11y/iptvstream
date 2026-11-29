@@ -9,7 +9,6 @@ import androidx.media3.datasource.TransferListener
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.KEYFRAME_WAIT_PTS
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.UNSET
 import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsAhead
-import de.dgstudios.iptvstream.core.player.LiveTsJoin.Companion.ptsMs
 
 /**
  * Liest einen MPEG-TS-Strom und verwirft am Anfang einer neuen Verbindung schon gesehenen Vorlauf:
@@ -48,6 +47,8 @@ class TsOverlapSkipDataSource(
     private val videoPids = HashSet<Int>()
     private val held = ArrayList<ByteArray>(32)
     private var heldFromPts = UNSET
+    /** Ton erst ab diesem PTS (Videoschlüsselbild), mit kleiner Toleranz. */
+    private var audioCutPts = UNSET
     /** Erste an den Player abgegebene Medien-PTS dieser Öffnung (Tests). */
     var firstDeliveredPts: Long = UNSET
         private set
@@ -64,10 +65,8 @@ class TsOverlapSkipDataSource(
     private var alignLastRawPts = UNSET
     private var alignBurstConfirmed = false
     private var alignRemap = true
+    private var alignSkippedPreroll = false
     private val alignHeld = ArrayList<ByteArray>(32)
-    private var capOverflow = false
-    private val firstDeliveredByPid = HashMap<Int, Long>()
-    private val lastDeliveredByPid = HashMap<Int, Long>()
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -81,6 +80,7 @@ class TsOverlapSkipDataSource(
         outEnd = 0
         held.clear()
         heldFromPts = UNSET
+        audioCutPts = UNSET
         firstDeliveredPts = UNSET
         skippedPackets = 0
         ptsOffset = 0L
@@ -92,16 +92,14 @@ class TsOverlapSkipDataSource(
         alignLastRawPts = UNSET
         alignBurstConfirmed = false
         alignRemap = true
+        alignSkippedPreroll = false
         alignHeld.clear()
         psiPids.clear()
         psiPids.addAll(ALWAYS_PSI)
         videoPids.clear()
         droppingPid.clear()
         caughtUp.clear()
-        firstDeliveredByPid.clear()
-        lastDeliveredByPid.clear()
         skipUntil = join.takeSkipUntil()
-        capOverflow = skipUntil.isNotEmpty()
         skipMode = if (skipUntil.isEmpty()) SkipMode.PASS else SkipMode.DECIDE
         return upstream.open(dataSpec)
     }
@@ -111,8 +109,8 @@ class TsOverlapSkipDataSource(
         while (outEnd - outStart == 0) {
             val n = fillPacket()
             if (n == C.RESULT_END_OF_INPUT) {
-                if (skipMode == SkipMode.ALIGN_HOLD || skipMode == SkipMode.ALIGN_SKIP) {
-                    // Vorlauf einer neuen Zeitachse nicht nachträglich durchreichen.
+                if (skipMode == SkipMode.ALIGN_HOLD || skipMode == SkipMode.ALIGN_SKIP || skipMode == SkipMode.KEYFRAME) {
+                    // Vorlauf oder wartende Pakete vor dem Schlüsselbild nicht nachträglich durchreichen.
                     alignHeld.clear()
                     held.clear()
                 } else {
@@ -124,11 +122,14 @@ class TsOverlapSkipDataSource(
             if (n == 0) return 0
             try {
                 processPacket()
+            } catch (e: TsJoinMismatchException) {
+                throw e
             } catch (_: Exception) {
                 // Filter oder Zeitstempel-Umrechnung darf die Wiedergabe nie abbrechen.
-                // Das einzelne Paket nicht ungefiltert durchreichen: sonst käme alter Vorlauf durch.
+                // Im laufenden Anschluss das Paket durchreichen (keine Löcher mitten in der Bildgruppe).
+                // Vor dem Anschluss kein ungefilterter Vorlauf.
                 val pid = packetPid(packet)
-                if (isPsi(pid)) emit(packet) else noteSkip(pid, UNSET)
+                if (isPsi(pid) || skipMode == SkipMode.PASS) emit(packet) else noteSkip(pid, UNSET)
             }
         }
         val n = minOf(length, outEnd - outStart)
@@ -217,10 +218,6 @@ class TsOverlapSkipDataSource(
             emit(packet)
             return
         }
-        if (shouldDropOverflow()) {
-            noteSkip(pid, pts)
-            return
-        }
         if (pts == UNSET) {
             // Medienpaket ohne PTS: während der Entscheidung nicht durchreichen
             // (sonst käme Vorlauf vor dem ersten Zeitstempel in den Puffer).
@@ -269,10 +266,6 @@ class TsOverlapSkipDataSource(
             emit(packet)
             return
         }
-        if (shouldDropOverflow()) {
-            noteSkip(pid, pts)
-            return
-        }
         if (shouldDropCeiling(pid, pts)) {
             noteSkip(pid, pts)
             return
@@ -297,24 +290,27 @@ class TsOverlapSkipDataSource(
         }
         if (skipMode == SkipMode.KEYFRAME) {
             val videoTarget = videoPids.firstOrNull()?.let { skipUntil[it] } ?: target
-            val videoKey = rai && (pid in videoPids || streamId in 0xE0..0xEF) &&
-                (pts == UNSET || videoTarget == null || ptsAhead(pts, videoTarget) >= 0)
-            if (videoKey || (pts != UNSET && videoTarget != null && ptsAhead(pts, videoTarget) >= KEYFRAME_WAIT_PTS)) {
-                held.clear()
+            val pastTarget = pts == UNSET || videoTarget == null || ptsAhead(pts, videoTarget) >= 0
+            val videoKey = isVideoKeyframe(packet, streamId) &&
+                (pid in videoPids || streamId in 0xE0..0xEF) && pastTarget
+            if (videoKey) {
+                val cutPts = if (pts != UNSET) pts else videoTarget ?: UNSET
+                audioCutPts = cutPts
+                flushHeldFrom(cutPts)
                 skipMode = SkipMode.PASS
                 droppingPid.clear()
                 val gap = if (pts != UNSET && videoTarget != null) ptsAhead(pts, videoTarget).coerceAtLeast(0L) else 0L
-                join.markJoined(gap)
+                if (!join.joined() && !join.remapped() && !join.mismatch()) join.markJoined(gap)
                 caughtUp.add(pid)
                 deliver(packet, pts)
                 return
             }
             held += packet.copyOf()
             if (pts != UNSET && ptsAhead(pts, heldFromPts) >= KEYFRAME_WAIT_PTS) {
-                flushHeld(keepFromKeyframe = false)
-                skipMode = SkipMode.PASS
-                droppingPid.clear()
-                join.markJoined(KEYFRAME_WAIT_PTS)
+                // Kein Schlüsselbild in der Wartezeit: nicht mitten in der Bildgruppe starten.
+                held.clear()
+                join.markMismatch()
+                throw TsJoinMismatchException()
             }
             return
         }
@@ -360,6 +356,7 @@ class TsOverlapSkipDataSource(
                 skippedPackets += alignHeld.size
                 alignHeld.forEach { noteSkipPts(it) }
                 alignHeld.clear()
+                alignSkippedPreroll = true
                 skipMode = SkipMode.ALIGN_SKIP
             }
             if (alignBurstConfirmed) {
@@ -382,6 +379,7 @@ class TsOverlapSkipDataSource(
                     skippedPackets += alignHeld.size
                     alignHeld.forEach { noteSkipPts(it) }
                     alignHeld.clear()
+                    alignSkippedPreroll = true
                     if (media >= TsJoinPolicy.BURST_EVIDENCE_MS || wall >= TsJoinPolicy.BURST_EVIDENCE_MS * 2) {
                         if (remap) beginRemap(rawPts, alignTargetPts) else beginFreshTail()
                         return
@@ -433,14 +431,23 @@ class TsOverlapSkipDataSource(
         alignClock = true
         join.markRemapped()
         val shifted = TsClockAlign.rewritePacket(src, ptsOffset)
-        skipMode = SkipMode.PASS
         droppingPid.clear()
         held.clear()
         alignHeld.clear()
         if (src !== packet) {
             System.arraycopy(src, 0, packet, 0, TS_PACKET)
         }
-        deliver(src, shifted)
+        val sid = readStreamId(src)
+        val videoKey = isVideoKeyframe(src, sid) && (packetPid(src) in videoPids || sid in 0xE0..0xEF)
+        if (videoKey || !alignSkippedPreroll) {
+            if (videoKey) audioCutPts = if (shifted != UNSET) shifted else raw
+            skipMode = SkipMode.PASS
+            deliver(src, shifted)
+        } else {
+            skipMode = SkipMode.KEYFRAME
+            if (heldFromPts == UNSET) heldFromPts = if (shifted != UNSET) shifted else raw
+            dropOrHold(packetPid(src), shifted, hasRai(src), sid)
+        }
     }
 
     /** Neue Zeitachse in einem neuen Extraktor: ab hier Original-PTS, ohne Vorlauf. */
@@ -448,47 +455,65 @@ class TsOverlapSkipDataSource(
         ptsOffset = 0L
         alignClock = false
         join.markMismatch()
-        skipMode = SkipMode.PASS
         droppingPid.clear()
         held.clear()
         alignHeld.clear()
-        deliver(packet, readPesPts(packet))
+        val sid = readStreamId(packet)
+        val pts = readPesPts(packet)
+        val videoKey = isVideoKeyframe(packet, sid) && (packetPid(packet) in videoPids || sid in 0xE0..0xEF)
+        if (videoKey || !alignSkippedPreroll) {
+            if (videoKey) audioCutPts = pts
+            skipMode = SkipMode.PASS
+            deliver(packet, pts)
+        } else {
+            skipMode = SkipMode.KEYFRAME
+            if (heldFromPts == UNSET) heldFromPts = pts
+            dropOrHold(packetPid(packet), pts, hasRai(packet), sid)
+        }
     }
 
     /**
-     * Ziel erreicht: Im selben Strom diese Spur durchlassen (Decoder ist schon warm).
-     * Andere Spuren bleiben gefiltert, bis auch deren PTS hinter dem alten Stand liegt.
-     * Neuer Decoder: bis zum nächsten Videoschlüsselbild halten, sonst fehlt die Referenz.
+     * Ziel erreicht: immer erst am nächsten Videoschlüsselbild nach der letzten PTS wieder
+     * einsetzen und den Ton passend dazu schneiden. So fehlen dem Decoder keine Referenzbilder.
+     * Ohne Schlüsselbild in der Wartezeit endet der Strom (harter Neustart am Live-Rand).
      */
     private fun startAfterJoin(pid: Int, pts: Long, rai: Boolean, streamId: Int) {
         caughtUp.add(pid)
         droppingPid.remove(pid)
-        if (join.sameStream()) {
-            if (!join.joined() && !join.remapped() && !join.mismatch()) join.markJoined(0)
-            if (allTargetsCaughtUp()) {
-                skipMode = SkipMode.PASS
-                held.clear()
-            } else {
-                skipMode = SkipMode.DROP
-            }
-            deliver(packet, pts)
-            return
-        }
         skipMode = SkipMode.KEYFRAME
         if (heldFromPts == UNSET) heldFromPts = pts
         dropOrHold(pid, pts, rai, streamId)
     }
 
-    private fun allTargetsCaughtUp(): Boolean =
-        skipUntil.keys.isNotEmpty() && skipUntil.keys.all { it in caughtUp }
 
     private fun flushHeld(keepFromKeyframe: Boolean) {
         if (held.isEmpty()) return
         var start = 0
         if (keepFromKeyframe) {
-            start = held.indexOfFirst { hasRai(it) }.coerceAtLeast(0)
+            start = held.indexOfFirst { isVideoKeyframe(it) }.coerceAtLeast(0)
         }
         for (i in start until held.size) deliver(held[i], UNSET)
+        held.clear()
+    }
+
+    /**
+     * Gehaltene Pakete ab dem Schnittpunkt durchreichen: Video vor dem Schlüsselbild bleibt
+     * weg, Ton nur mit PTS ≥ Schnitt (sonst läuft der Ton dem Bild voraus).
+     */
+    private fun flushHeldFrom(cutPts: Long) {
+        var keepAudio = false
+        for (pkt in held) {
+            val pid = packetPid(pkt)
+            if (isPsi(pid)) continue
+            val streamId = readStreamId(pkt)
+            val pts = readPesPts(pkt)
+            val video = pid in videoPids || streamId in 0xE0..0xEF
+            if (video) continue
+            if (pts != UNSET) {
+                keepAudio = cutPts == UNSET || ptsAhead(pts, cutPts) >= -AUDIO_CUT_SLACK_PTS
+            }
+            if (keepAudio) deliver(pkt, pts)
+        }
         held.clear()
     }
 
@@ -497,7 +522,13 @@ class TsOverlapSkipDataSource(
             emit(src)
             return
         }
-        if (shouldDropOverflow() || shouldDropCeiling(pid, pts)) {
+        // Nach dem sauberen Anschluss (PASS) kein Video mehr verwerfen: sonst entstehen
+        // Löcher mitten in der Bildgruppe und der Decoder bleibt stehen.
+        if (skipMode != SkipMode.PASS && shouldDropCeiling(pid, pts)) {
+            noteSkip(pid, pts)
+            return
+        }
+        if (shouldCutAudio(pid, pts, src)) {
             noteSkip(pid, pts)
             return
         }
@@ -505,8 +536,16 @@ class TsOverlapSkipDataSource(
         deliver(src, pts)
     }
 
+    private fun shouldCutAudio(pid: Int, pts: Long, src: ByteArray = packet): Boolean {
+        if (audioCutPts == UNSET || pts == UNSET) return false
+        val streamId = readStreamId(src)
+        val video = pid in videoPids || streamId in 0xE0..0xEF
+        if (video || isPsi(pid)) return false
+        return ptsAhead(pts, audioCutPts) < -AUDIO_CUT_SLACK_PTS
+    }
+
     private fun shouldDropCeiling(pid: Int, pts: Long): Boolean {
-        if (skipUntil.isEmpty()) return false
+        if (skipMode == SkipMode.PASS || skipUntil.isEmpty()) return false
         val target = ceilingFor(pid, pts) ?: return pid in droppingPid && pts == UNSET
         if (pts == UNSET) {
             // Fortsetzung ohne PTS: nur verwerfen, solange diese Spur noch im Vorlauf ist
@@ -541,33 +580,13 @@ class TsOverlapSkipDataSource(
         return best
     }
 
-    private fun shouldDropOverflow(): Boolean {
-        if (!capOverflow) return false
-        return TsJoinPolicy.shouldDiscardOverflow(currentBufferedMs(), deliveredMediaMs(), currentTargetMs())
-    }
-
     private fun currentBufferedMs(): Long = try {
         maxOf(bufferedMs().coerceAtLeast(0L), join.bufferedMs())
     } catch (_: Exception) {
         join.bufferedMs()
     }
 
-    private fun currentTargetMs(): Long = try {
-        val t = targetMs()
-        if (t > 0L) t else join.targetMs()
-    } catch (_: Exception) {
-        join.targetMs()
-    }
 
-    private fun deliveredMediaMs(): Long {
-        var maxMs = 0L
-        for ((pid, last) in lastDeliveredByPid) {
-            val first = firstDeliveredByPid[pid] ?: continue
-            val ms = ptsMs(ptsAhead(last, first).coerceAtLeast(0L))
-            if (ms > maxMs) maxMs = ms
-        }
-        return maxMs
-    }
 
     private fun noteSkip(pid: Int, pts: Long) {
         skippedPackets++
@@ -585,8 +604,6 @@ class TsOverlapSkipDataSource(
         if (mediaPts != UNSET && !isPsi(packetPid(src))) {
             val pid = packetPid(src)
             if (firstDeliveredPts == UNSET) firstDeliveredPts = mediaPts
-            if (pid !in firstDeliveredByPid) firstDeliveredByPid[pid] = mediaPts
-            lastDeliveredByPid[pid] = mediaPts
             join.onDelivered(pid, mediaPts)
         }
         emit(src)
@@ -628,6 +645,7 @@ class TsOverlapSkipDataSource(
         const val TS_PACKET = 188
         const val TS_SYNC: Byte = 0x47
         private val ALWAYS_PSI = setOf(0, 1, 0x11)
+        private val AUDIO_CUT_SLACK_PTS = LiveTsJoin.PTS_HZ / 20
 
         /**
          * Der PTS-Filter zerlegt den Strom in 188-Byte-TS-Pakete. Deshalb nur für Live-TS
@@ -668,6 +686,46 @@ class TsOverlapSkipDataSource(
             val afl = pkt[4].toInt() and 0xFF
             if (afl < 1) return false
             return (pkt[5].toInt() and 0x40) != 0
+        }
+
+        /**
+         * Videoschlüsselbild: TS-Random-Access oder H.264-IDR im PES-Kopf-Paket.
+         * Ohne das würde der Decoder nach dem Anschluss ohne Referenzbild stehen bleiben.
+         */
+        fun isVideoKeyframe(pkt: ByteArray, streamId: Int = readStreamId(pkt)): Boolean {
+            if (hasRai(pkt) && (streamId < 0 || streamId in 0xE0..0xEF)) return true
+            if (streamId !in 0xE0..0xEF && streamId != -1) return false
+            val start = pesPayloadStart(pkt) ?: return false
+            var i = start
+            while (i + 4 <= TS_PACKET) {
+                val sc = when {
+                    pkt[i] == 0.toByte() && pkt[i + 1] == 0.toByte() && pkt[i + 2] == 0.toByte() &&
+                        i + 4 < TS_PACKET && pkt[i + 3] == 1.toByte() -> 4
+                    pkt[i] == 0.toByte() && pkt[i + 1] == 0.toByte() && pkt[i + 2] == 1.toByte() -> 3
+                    else -> 0
+                }
+                if (sc == 0) {
+                    i++
+                    continue
+                }
+                val nal = i + sc
+                if (nal >= TS_PACKET) break
+                val h264Type = pkt[nal].toInt() and 0x1F
+                if (h264Type == 5) return true
+                val h265Type = (pkt[nal].toInt() shr 1) and 0x3F
+                if (h265Type in 16..21) return true
+                i = nal + 1
+            }
+            return false
+        }
+
+        private fun pesPayloadStart(pkt: ByteArray): Int? {
+            if (!hasPusi(pkt)) return null
+            val off = payloadStart(pkt) ?: return null
+            if (off + 9 > TS_PACKET) return null
+            if (pkt[off] != 0.toByte() || pkt[off + 1] != 0.toByte() || pkt[off + 2] != 1.toByte()) return off
+            val p = off + 9 + (pkt[off + 8].toInt() and 0xFF)
+            return if (p < TS_PACKET) p else null
         }
 
         /** PTS aus einem PES-Kopf am Paketanfang, sonst [UNSET]. */
