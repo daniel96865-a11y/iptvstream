@@ -1,0 +1,3 @@
+IPTVstream 1.0.82-dec1 (Testversion)
+
+Wenn ein Sender beim Start mit „Dieses Format kann auf diesem Gerät nicht dekodiert werden“ abbricht (Decoder-Fehler wie bei Nicktoons), versucht die App das jetzt still bis zu dreimal selbst: zuerst denselben Decoder noch einmal, beim zweiten und dritten Versuch mit einem anderen bzw. dem Software-Decoder. Erst wenn das nicht reicht, erscheint die bisherige Meldung. Am Fernseher und am Handy.

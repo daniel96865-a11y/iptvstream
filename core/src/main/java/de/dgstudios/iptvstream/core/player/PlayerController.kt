@@ -198,6 +198,7 @@ class PlayerController(
     private val versionName = installedVersionName(context)
     private val audioDecoders = AudioDecoderChoice()
     private var audioDecoderStage = 0
+    private var decoderRetryAttempts = 0
     private val videoDecoders = VideoDecoderChoice()
     private val diag = PlayDiagnostics()
     private val stall = StallDetector()
@@ -480,6 +481,7 @@ class PlayerController(
         silentChecked = false
         selectedAudioId = null
         reconnectAttempts = 0
+        decoderRetryAttempts = 0
         behindLiveWindowCount = 0
         stall.reset()
         frames.reset()
@@ -598,6 +600,7 @@ class PlayerController(
     fun retry() {
         if (released) return
         reconnectAttempts = 0
+        decoderRetryAttempts = 0
         bufferingWatchdog.reset()
         _state.update { it.copy(error = null, loading = true) }
         connections.closeAll()
@@ -1054,6 +1057,8 @@ class PlayerController(
             (code in 4001..4004 && MimeTypes.isAudio(rendererFormat?.sampleMimeType)) ||
             (rendererFormat != null && MimeTypes.isAudio(rendererFormat.sampleMimeType))
         val decoderFailure = code in 4001..4004 && (audioRelated || audioDecoderCause(error))
+        // Vorübergehender Decoder-Fehler (Ton oder Bild): still neu versuchen, erst danach die Meldung.
+        if (DecoderRetry.isRetryable(code, DecoderRetry.causeSimpleNames(error)) && tryDecoderRetry(error, rendererFormat)) return
         if (decoderFailure && !audioDisabledByUs && audioDecoderRecovery(rendererFormat?.sampleMimeType ?: player.audioFormat?.sampleMimeType)) return
         if (audioRelated || (decoderFailure && !audioDisabledByUs)) {
             audioFallback("Fehler $code")
@@ -1315,6 +1320,84 @@ class PlayerController(
         var cause: Throwable? = error
         while (cause != null) {
             if (cause is HttpDataSource.InvalidResponseCodeException) return cause.responseCode
+            cause = cause.cause
+        }
+        return null
+    }
+
+    /**
+     * Decoder-Init- oder Dekodierfehler: still neu vorbereiten, am Live-Rand.
+     * Ab dem zweiten Versuch anderen bzw. Software-Decoder bevorzugen.
+     * Unabhängig von der Einstellung zur Netz-Wiederverbindung.
+     */
+    private fun tryDecoderRetry(error: PlaybackException, rendererFormat: Format?): Boolean {
+        if (inBackground || released) return false
+        if (decoderRetryAttempts >= DecoderRetry.MAX_ATTEMPTS) return false
+        decoderRetryAttempts++
+        val attempt = decoderRetryAttempts
+        val kind = DecoderRetry.fallback(attempt)
+        if (kind != DecoderRetry.Fallback.NONE) {
+            applyDecoderFallback(error, rendererFormat, kind)
+        }
+        diag.event("Decoder-Neuversuch $attempt/${DecoderRetry.MAX_ATTEMPTS}")
+        _state.update { it.copy(loading = true, error = null) }
+        val wait = DecoderRetry.waitMs(attempt)
+        val live = liveEdge(current)
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(wait)
+            if (released || inBackground) return@launch
+            bufferingWatchdog.reset()
+            freezeGraceUntil = SystemClock.elapsedRealtime() + FREEZE_GRACE_MS
+            connections.closeAll()
+            if (live) {
+                stopStream()
+                player.seekToDefaultPosition()
+            }
+            player.prepare()
+            player.playWhenReady = true
+        }
+        return true
+    }
+
+    private fun applyDecoderFallback(
+        error: PlaybackException,
+        rendererFormat: Format?,
+        kind: DecoderRetry.Fallback,
+    ) {
+        val mime = rendererFormat?.sampleMimeType
+        val audioMime = mime?.takeIf { MimeTypes.isAudio(it) } ?: player.audioFormat?.sampleMimeType
+        val videoMime = mime?.takeIf { MimeTypes.isVideo(it) } ?: player.videoFormat?.sampleMimeType
+        val failed = codecNameFrom(error)
+        val audioHint = audioDecoderCause(error) || MimeTypes.isAudio(mime) ||
+            (failed != null && failed == diag.audioDecoder)
+        val videoHint = MimeTypes.isVideo(mime) || (failed != null && failed == diag.videoDecoder)
+        val touchAudio = audioHint || !videoHint
+        val touchVideo = videoHint || !audioHint
+        when (kind) {
+            DecoderRetry.Fallback.NONE -> Unit
+            DecoderRetry.Fallback.NEXT_DECODER -> {
+                if (touchAudio) audioDecoders.reject(audioMime, failed ?: diag.audioDecoder)
+                if (touchVideo) videoDecoders.reject(videoMime, failed ?: diag.videoDecoder)
+            }
+            DecoderRetry.Fallback.SOFTWARE -> {
+                if (touchAudio) audioDecoders.useFfmpegOnly(audioMime)
+                if (touchVideo && DecoderRetry.preferSoftwareVideo(DevicePlayback.conservativeVideo())) {
+                    videoDecoders.useSoftware(videoMime)
+                } else if (touchVideo) {
+                    videoDecoders.reject(videoMime, failed ?: diag.videoDecoder)
+                }
+            }
+        }
+        if (touchAudio) diag.audioDecoder = null
+        if (touchVideo) diag.videoDecoder = null
+    }
+
+    private fun codecNameFrom(error: PlaybackException): String? {
+        var cause: Throwable? = error
+        while (cause != null) {
+            val name = (cause as? MediaCodecDecoderException)?.codecInfo?.name?.trim()?.ifEmpty { null }
+            if (name != null) return name
             cause = cause.cause
         }
         return null
@@ -1659,6 +1742,7 @@ class PlayerController(
                     val moving = stall.idleMs(now) < 3_000L && frames.idleMs(now) < 3_000L
                     if (moving && now - playingSince > 10_000) {
                         reconnectAttempts = 0
+                        decoderRetryAttempts = 0
                         behindLiveWindowCount = 0
                     }
                     // Bild ohne Ton erkennen: Audiospuren vorhanden, aber keine wird abgespielt.
