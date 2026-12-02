@@ -1,0 +1,5 @@
+IPTVstream 1.0.84-pre2 (Testversion)
+
+Die Liste der Zeitstempel für Bild und Ton wächst nicht mehr unbegrenzt und wird bei jedem Eintrag nicht mehr vollständig kopiert. Für die Wiedergabe wird nur noch der letzte Zeitstempel je Spur gehalten.
+
+Die Datenraten-Messung aus 1.0.84-pre1 ist zurückgenommen: Sie ließ den Puffer bei schnellem Netz weit über das Maximum wachsen. Die Lesedrossel arbeitet wieder wie in 1.0.81.

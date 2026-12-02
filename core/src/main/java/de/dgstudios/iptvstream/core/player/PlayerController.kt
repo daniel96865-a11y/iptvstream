@@ -1405,23 +1405,6 @@ class PlayerController(
     }
 
     /**
-     * Gemessene Netzdatenrate für die Lesedrossel (und die Diagnose).
-     * Läuft in der Poll-Schleife immer, unabhängig vom Overlay.
-     */
-    private fun refreshNetworkRate() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val bytes = bytesLoaded.get()
-        if (rateAt == 0L) {
-            rateAt = now
-            rateBytes = bytes
-        } else if (now - rateAt >= 5_000L) {
-            networkKbps = ((bytes - rateBytes) * 8 / (now - rateAt)).toInt()
-            rateAt = now
-            rateBytes = bytes
-        }
-    }
-
-    /**
      * Eine Zeile für die Puffer-Diagnose: Puffer/Ziel, Tempo, Zulauf und Wiedergabe als Vielfaches der
      * Echtzeit, Datenrate, wie oft der Puffer leer lief und neu verbunden wurde.
      */
@@ -1433,6 +1416,14 @@ class PlayerController(
         if (bytes != lastByteCount) {
             lastByteCount = bytes
             lastByteAt = now
+        }
+        if (rateAt == 0L) {
+            rateAt = now
+            rateBytes = bytes
+        } else if (now - rateAt >= 5_000L) {
+            networkKbps = ((bytes - rateBytes) * 8 / (now - rateAt)).toInt()
+            rateAt = now
+            rateBytes = bytes
         }
         val live = liveEdge(item)
         val fmt = when (streamType(item.url)) {
@@ -1639,7 +1630,6 @@ class PlayerController(
                 adjustLiveSpeed(item)
                 if (player.playbackState == Player.STATE_READY) readyOnce = true
                 checkSupplyStall()
-                refreshNetworkRate()
                 if (bufferDiagOn) refreshBufferDiag(item)
                 val now = System.currentTimeMillis()
                 val running = player.isPlaying && !inBackground
