@@ -38,7 +38,7 @@ class TsOverlapSkipDataSourceTest {
     }
 
     @Test fun withoutArmTheWholeFileIsPassedThrough() {
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         val out = readAll(ts, join)
         assertEquals(ts.size, out.size)
         assertEquals(ts.toList(), out.toList())
@@ -47,7 +47,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun overlappingStartIsDroppedUntilPreviousEnd() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         val last = join.lastPts()
         assertTrue("erste Hälfte hat PTS", last != UNSET)
@@ -72,7 +72,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun deliveredPtsMustNotGoBackwardsAcrossAChain() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         join.arm()
         readAll(ts, join)
@@ -82,7 +82,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun replayWithoutSkipWouldRewindPts() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         // absichtlich nicht arm(): die zweite Lieferung beginnt vorn – der Test muss das erkennen.
         readAll(ts, join)
@@ -91,7 +91,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun newDecoderWaitsForKeyframeAndReportsGap() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         val last = join.lastPts()
         join.arm(sameStream = false)
@@ -111,7 +111,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun sameStreamDoesNotWaitForNextKeyframe() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         val last = join.lastPts()
         join.arm(sameStream = true)
@@ -132,7 +132,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun droppedOverlapDoesNotMoveLastPts() {
         val half = ts.size / 2 / TS_PACKET * TS_PACKET
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts.copyOf(half), join)
         val last = join.lastPts()
         // Nur der frühe Vorlauf (deutlich vor dem alten Ende): darf lastPts nicht zurücksetzen.
@@ -147,7 +147,7 @@ class TsOverlapSkipDataSourceTest {
     }
 
     @Test fun sameStreamMismatchRemapsPtsContinuously() {
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts, join)
         val lastBeforeArm = join.lastPts()
         join.arm(sameStream = true)
@@ -183,7 +183,7 @@ class TsOverlapSkipDataSourceTest {
         val mp4 = javaClass.getResource("/clip2s.mp4")!!.readBytes()
         val playlist = javaClass.getResource("/hls/index.m3u8")!!.readBytes()
         val mkv = javaClass.getResource("/clip2s.mkv")!!.readBytes()
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         for ((name, bytes) in listOf("mp4" to mp4, "mkv" to mkv, "hls" to playlist)) {
             val pass = TsOverlapSkipDataSource.wrap(ByteArrayDataSource(bytes), join, liveTs = false)
             pass.open(DataSpec(Uri.EMPTY))
@@ -195,7 +195,7 @@ class TsOverlapSkipDataSourceTest {
 
     @Test fun skipperWouldDestroyNonTs() {
         val playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n".toByteArray()
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         val src = TsOverlapSkipDataSource(ByteArrayDataSource(playlist), join)
         src.open(DataSpec(Uri.EMPTY))
         val out = drain(src)
@@ -204,7 +204,7 @@ class TsOverlapSkipDataSourceTest {
     }
 
     @Test fun unrelatedPtsAreNotSkipped() {
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         readAll(ts, join)
         // So tun, als käme die nächste Verbindung von einer ganz anderen Zeitachse
         val last = join.lastPts()

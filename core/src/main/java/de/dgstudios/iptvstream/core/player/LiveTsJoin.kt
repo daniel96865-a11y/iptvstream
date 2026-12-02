@@ -1,7 +1,7 @@
 package de.dgstudios.iptvstream.core.player
 
+import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -13,11 +13,17 @@ import java.util.concurrent.atomic.AtomicLong
  * vor dem Ende der alten Verbindung liegt. Ohne Überspringen würde der Player zurückspringen,
  * und der Vorlauf würde fälschlich im Puffer mitzählen.
  */
-class LiveTsJoin {
+class LiveTsJoin(
+    /**
+     * 0 = keinen Verlauf halten (Wiedergabe: es reicht [lastPtsByPid]).
+     * Tests: [forTests] führt einen begrenzten Ringpuffer für [delivered].
+     */
+    private val deliveredLimit: Int = 0,
+) {
     private val lastPtsByPid = ConcurrentHashMap<Int, Long>()
     private val skipUntilByPid = ConcurrentHashMap<Int, Long>()
     private val outcome = AtomicInteger(NONE)
-    private val deliveredPts = CopyOnWriteArrayList<Pair<Int, Long>>()
+    private val deliveredPts = ArrayDeque<Pair<Int, Long>>()
     @Volatile private var sameStream = false
     private val gapPts = AtomicLong(0)
 
@@ -60,11 +66,15 @@ class LiveTsJoin {
     fun onDelivered(pid: Int, pts: Long) {
         val prev = lastPtsByPid[pid]
         if (prev == null || ptsAhead(pts, prev) >= 0) lastPtsByPid[pid] = pts
-        deliveredPts.add(pid to pts)
+        if (deliveredLimit <= 0) return
+        synchronized(deliveredPts) {
+            if (deliveredPts.size >= deliveredLimit) deliveredPts.removeFirst()
+            deliveredPts.addLast(pid to pts)
+        }
     }
 
-    /** An den Player abgegebene Medien-PTS in Lesereihenfolge (für Tests: kein Rücksprung). */
-    fun delivered(): List<Pair<Int, Long>> = deliveredPts
+    /** An den Player abgegebene Medien-PTS in Lesereihenfolge (nur mit [forTests]). */
+    fun delivered(): List<Pair<Int, Long>> = synchronized(deliveredPts) { deliveredPts.toList() }
 
     fun markJoined(gapPts: Long = 0L) {
         this.gapPts.set(gapPts.coerceAtLeast(0L))
@@ -111,13 +121,16 @@ class LiveTsJoin {
     fun reset() {
         lastPtsByPid.clear()
         skipUntilByPid.clear()
-        deliveredPts.clear()
+        synchronized(deliveredPts) { deliveredPts.clear() }
         outcome.set(NONE)
         sameStream = false
         gapPts.set(0)
     }
 
     companion object {
+        /** Test-Instanz: merkt abgegebene PTS in einem begrenzten Ringpuffer. */
+        fun forTests(deliveredLimit: Int = 8_192): LiveTsJoin = LiveTsJoin(deliveredLimit)
+
         const val UNSET = Long.MIN_VALUE
         const val NONE = 0
         const val ARMED = 1

@@ -41,7 +41,7 @@ class NonTsPassthroughPlaybackTest {
     private fun play(resourcePath: String) {
         val root = extractResources()
         FileServer(root).use { server ->
-            val join = LiveTsJoin()
+            val join = LiveTsJoin.forTests()
             val dataSource = DataSource.Factory {
                 TsOverlapSkipDataSource.wrap(
                     OkHttpDataSource.Factory(OkHttpClient()).createDataSource(),

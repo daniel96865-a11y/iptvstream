@@ -109,7 +109,7 @@ class LiveChainPlaybackTest {
         seamless: Boolean = false,
         shiftSecondPts: Long = 0L,
     ) {
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         val underruns = AtomicInteger()
         Server(firstEnd, secondStart, hang, shiftSecondPts).use { server ->
             val connections = StreamConnections(OkHttpClient())

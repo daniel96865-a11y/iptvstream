@@ -49,7 +49,7 @@ class LiveDataSourceChainTest {
     }
 
     @Test fun openCloseOpenOnTheSamePacerAndSkipperInstance() {
-        val join = LiveTsJoin()
+        val join = LiveTsJoin.forTests()
         val src = LiveReadPacer.wrap(
             TsOverlapSkipDataSource(ByteArrayDataSource(ts), join),
             shouldPace = { false },
@@ -67,7 +67,7 @@ class LiveDataSourceChainTest {
         // Pakete mit Sync, aber unvollständigem Rest: der Filter darf nicht werfen.
         val junk = ByteArray(188 * 4) { 0x11 }
         for (i in junk.indices step 188) junk[i] = 0x47
-        val src = TsOverlapSkipDataSource(ByteArrayDataSource(junk), LiveTsJoin())
+        val src = TsOverlapSkipDataSource(ByteArrayDataSource(junk), LiveTsJoin.forTests())
         src.open(DataSpec(Uri.EMPTY))
         val out = drain(src)
         src.close()
@@ -81,7 +81,7 @@ class LiveDataSourceChainTest {
                 LiveReadPacer.wrap(
                     TsOverlapSkipDataSource.wrap(
                         OkHttpDataSource.Factory(OkHttpClient()).createDataSource(),
-                        LiveTsJoin(),
+                        LiveTsJoin.forTests(),
                         liveTs = true,
                     ),
                     shouldPace = {
@@ -118,7 +118,7 @@ class LiveDataSourceChainTest {
                     LiveReadPacer.wrap(
                         TsOverlapSkipDataSource.wrap(
                             OkHttpDataSource.Factory(OkHttpClient()).createDataSource(),
-                            LiveTsJoin(),
+                            LiveTsJoin.forTests(),
                             liveTs = true,
                         ),
                         shouldPace = { false },
