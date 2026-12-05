@@ -4,7 +4,7 @@
 > **IPTVstream wird nicht mehr weiterentwickelt.** Es gibt keine neuen Updates oder Fehlerbehebungen. Die bisherigen Downloads bleiben verfügbar.
 >
 > **Alternative: Vistalune** ist eine separate App für Android-Handys und Android TV.
-> [Vistalune für Handy und TV herunterladen](https://github.com/daniel96865-a11y/kanalblick-releases#download-eine-apk-pro-gerät).
+> [Vistalune für Handy und TV herunterladen](https://github.com/daniel96865-a11y/vistalune-releases#download-eine-apk-pro-gerät).
 
 IPTV-Player für Android-Smartphones und Android TV / Fire TV.
 
