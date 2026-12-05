@@ -1,5 +1,11 @@
 # IPTVstream
 
+> [!IMPORTANT]
+> **IPTVstream wird nicht mehr weiterentwickelt.** Es gibt keine neuen Updates oder Fehlerbehebungen. Die bisherigen Downloads bleiben verfügbar.
+>
+> **Alternative: Vistalune** ist eine separate App für Android-Handys und Android TV.
+> [Vistalune für Handy und TV herunterladen](https://github.com/daniel96865-a11y/kanalblick-releases/releases/latest).
+
 IPTV-Player für Android-Smartphones und Android TV / Fire TV.
 
 **DG Studios** · [infos@dg-studios.de](mailto:infos@dg-studios.de)
@@ -21,7 +27,7 @@ Handy-Oberfläche im Glas-Look (Hintergrund „Mitternacht“, Akzent Blau) mit 
 | Smartphone / Tablet | [iptvstream-mobile.apk](https://github.com/daniel96865-a11y/iptvstream/releases/latest/download/iptvstream-mobile.apk) |
 | Android TV / Fire TV | [iptvstream-tv.apk](https://github.com/daniel96865-a11y/iptvstream/releases/latest/download/iptvstream-tv.apk) |
 
-Aktuelle Version: [Release v1.0.62](https://github.com/daniel96865-a11y/iptvstream/releases/tag/v1.0.62) 
+[Bisherige IPTVstream-Versionen auf GitHub](https://github.com/daniel96865-a11y/iptvstream/releases)
 
 Installation außerhalb des Play Store: in den Android-Einstellungen „Unbekannte Apps“ für den Browser bzw. Dateimanager erlauben, die APK öffnen und installieren. Auf Fire TV die APK per „Downloader“ oder `adb install` aufspielen.
 
